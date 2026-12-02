@@ -43,6 +43,14 @@ Rust 实现，结构仿 [`zsxq-cli`](../zsxq)：clap 子命令 + reqwest blockin
 | `kanxue favorite <tid>` | 收藏开关（toggle） |
 | `kanxue follow <uid>` | 关注开关（toggle） |
 
+**黑名单**（纯本地过滤，不影响服务器；存于 accounts.json 顶层 `blocked`）
+
+```bash
+kanxue block <uid|用户名>    # 拉黑：其主题/回帖从 forum/new/search/user-*/hot/dynamic 过滤
+kanxue unblock <uid|用户名>  # 解除
+kanxue blocked              # 查看（uid 条目自动补用户名）
+```
+
 **账号**
 
 ```bash

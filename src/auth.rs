@@ -43,6 +43,9 @@ pub struct Account {
 struct Store {
     active: Option<String>,
     accounts: HashMap<String, Account>,
+    /// 拉黑名单：纯数字条目按 uid 匹配，其余按用户名（忽略 ASCII 大小写）
+    #[serde(default)]
+    blocked: Vec<String>,
 }
 
 fn load_store() -> Store {
@@ -135,6 +138,63 @@ pub fn remove(name: &str) -> Result<()> {
         let mut rest: Vec<String> = st.accounts.keys().cloned().collect();
         rest.sort();
         st.active = rest.first().cloned();
+    }
+    save_store(&st)
+}
+
+// ---------- 拉黑名单（存在 accounts.json 顶层 blocked，与登录信息同文件） ----------
+
+/// 黑名单判定器：load 一次后复用，避免逐行读盘。
+pub struct Blocklist(Vec<String>);
+
+impl Blocklist {
+    pub fn load() -> Self {
+        Self(load_store().blocked)
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+
+    /// uid：行内作者 uid；name：行内作者名。数字条目按 uid 等值，其余按名字。
+    pub fn hits(&self, uid: u64, name: &str) -> bool {
+        self.0.iter().any(|b| {
+            if b.chars().all(|c| c.is_ascii_digit()) {
+                uid != 0 && b.parse::<u64>().ok() == Some(uid)
+            } else {
+                !name.is_empty() && name.eq_ignore_ascii_case(b)
+            }
+        })
+    }
+}
+
+/// 黑名单原始列表（展示用）。
+pub fn blocked() -> Vec<String> {
+    load_store().blocked
+}
+
+/// 拉黑 uid 或用户名；已存在报错。
+pub fn block(entry: &str) -> Result<()> {
+    let e = entry.trim();
+    if e.is_empty() {
+        bail!("空目标");
+    }
+    let mut st = load_store();
+    if st.blocked.iter().any(|b| b.eq_ignore_ascii_case(e)) {
+        bail!("'{}' 已在黑名单", e);
+    }
+    st.blocked.push(e.to_string());
+    save_store(&st)
+}
+
+/// 解除拉黑（uid 或用户名，数字条目也可用对应用户名匹配不到——按原样删）。
+pub fn unblock(entry: &str) -> Result<()> {
+    let e = entry.trim();
+    let mut st = load_store();
+    let n = st.blocked.len();
+    st.blocked.retain(|b| !b.eq_ignore_ascii_case(e));
+    if st.blocked.len() == n {
+        bail!("'{}' 不在黑名单，`kanxue blocked` 查看", e);
     }
     save_store(&st)
 }

@@ -266,7 +266,12 @@ pub fn max_page(html_src: &str, kind: &str, id: u64) -> u32 {
         "thread" => format!(r"thread-{}-(\d+)\.htm", id),
         _ => r"[?&]page=(\d+)".to_string(),
     };
-    let re = regex::Regex::new(&pat).unwrap();
+    max_page_pat(html_src, &pat)
+}
+
+/// 用自定义正则（含一个捕获组=页码）取页面最大页码；取不到返回 1。
+pub fn max_page_pat(html_src: &str, pat: &str) -> u32 {
+    let re = regex::Regex::new(pat).unwrap();
     re.captures_iter(html_src)
         .filter_map(|c| c.get(1).unwrap().as_str().parse::<u32>().ok())
         .max()

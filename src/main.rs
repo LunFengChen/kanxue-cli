@@ -52,6 +52,11 @@ kanxue —— 看雪安全社区 CLI
   favorite <tid>                  收藏/取消收藏（toggle）
   follow <uid>                    关注/取消关注（toggle）
 
+黑名单（本地生效，不影响服务器）：
+  block <uid|用户名>               拉黑：其主题/回帖从 forum/new/search 等列表过滤
+  unblock <uid|用户名>             解除拉黑
+  blocked                        查看黑名单
+
 账号：
   auth login [name]               粘贴 bbs.kanxue.com cookie 完成登录
   auth list / use <name> / status / logout [name]
@@ -207,6 +212,12 @@ enum Cmd {
     Favorite { tid: u64 },
     /// 关注/取消关注用户（toggle）
     Follow { uid: u64 },
+    /// 拉黑用户（uid 或用户名）：其主题/回帖从列表输出过滤
+    Block { target: String },
+    /// 解除拉黑
+    Unblock { target: String },
+    /// 查看黑名单
+    Blocked,
 }
 
 #[derive(Subcommand)]
@@ -279,6 +290,7 @@ fn main() -> Result<()> {
             let c = read_client()?;
             let mut all = Vec::new();
             let mut fname = String::new();
+            let mut maxp = 0u32;
             // 站点规范：forum-{fid}-{page}.htm?orderby={tid|lastpid}&digest={0|1}
             // tid=按主题创建（≈发布时间），lastpid=按最后回复（站点默认）
             let orderby = match sort.as_deref() {
@@ -297,28 +309,47 @@ fn main() -> Result<()> {
                 if p == first {
                     fname = forum_name(&html);
                 }
+                maxp = maxp.max(parse::max_page(&html, "forum", fid as u64));
                 let rows = parse::thread_rows(&html);
                 if rows.is_empty() {
                     break;
                 }
                 all.extend(rows);
             }
-            let hidden = if ads {
-                0
-            } else {
+            let mut notes = Vec::new();
+            if !ads {
                 let n = all.iter().filter(|r| parse::is_promo(r)).count();
                 all.retain(|r| !parse::is_promo(r));
-                n
-            };
+                if n > 0 {
+                    notes.push(format!("已过滤 {} 条推广", n));
+                }
+            }
+            let bl = auth::Blocklist::load();
+            if !bl.is_empty() {
+                let n = all.iter().filter(|r| bl.hits(r.author_uid, &r.author)).count();
+                all.retain(|r| !bl.hits(r.author_uid, &r.author));
+                if n > 0 {
+                    notes.push(format!("已过滤 {} 条拉黑", n));
+                }
+            }
             if json_out {
                 println!("{}", serde_json::to_string_pretty(&all)?);
             } else {
-                let note = if hidden > 0 {
-                    format!("，已过滤 {} 条推广", hidden)
+                let pg = if maxp > 0 {
+                    if first == last {
+                        format!("第 {} 页 / 共 {} 页，", first, maxp)
+                    } else {
+                        format!("第 {}~{} 页 / 共 {} 页，", first, last, maxp)
+                    }
                 } else {
                     String::new()
                 };
-                println!("版块 {} {}（{} 主题{}）", fid, fname, all.len(), note);
+                let note = if notes.is_empty() {
+                    String::new()
+                } else {
+                    format!("，{}", notes.join("，"))
+                };
+                println!("版块 {} {}（{}{} 主题{}）", fid, fname, pg, all.len(), note);
                 print_thread_rows(&all);
             }
         }
@@ -378,6 +409,11 @@ fn main() -> Result<()> {
             let c = read_client()?;
             let mut d = c.user_threads(&uid.to_string())?;
             inject_tid_urls(&mut d);
+            let bl = auth::Blocklist::load();
+            let n = filter_blocked_list(&mut d, "threadlist", &bl);
+            if n > 0 {
+                eprintln!("（已过滤 {} 条拉黑）", n);
+            }
             emit_list(json_out, &d, |m| {
                 let arr = m.get("threadlist").cloned().unwrap_or(json!([]));
                 print_threadlist_json(&arr);
@@ -387,6 +423,11 @@ fn main() -> Result<()> {
             let c = read_client()?;
             let mut d = c.user_replies(&uid.to_string())?;
             inject_tid_urls(&mut d);
+            let bl = auth::Blocklist::load();
+            let n = filter_blocked_list(&mut d, "postlist", &bl);
+            if n > 0 {
+                eprintln!("（已过滤 {} 条拉黑）", n);
+            }
             emit_list(json_out, &d, |m| {
                 let arr = m.get("postlist").cloned().unwrap_or(json!([]));
                 print_postlist(&arr);
@@ -396,6 +437,11 @@ fn main() -> Result<()> {
             let c = read_client()?;
             let mut d = c.user_digests(&uid.to_string())?;
             inject_tid_urls(&mut d);
+            let bl = auth::Blocklist::load();
+            let n = filter_blocked_list(&mut d, "threadlist", &bl);
+            if n > 0 {
+                eprintln!("（已过滤 {} 条拉黑）", n);
+            }
             emit_list(json_out, &d, |m| {
                 let arr = m.get("threadlist").cloned().unwrap_or(json!([]));
                 print_threadlist_json(&arr);
@@ -450,7 +496,18 @@ fn main() -> Result<()> {
                 _ => ("thread-hotlist-all-3.htm", "本周"),
             };
             let html = c.page(path)?;
-            let rows = parse::hot_rows(&html);
+            let mut rows = parse::hot_rows(&html);
+            let bl = auth::Blocklist::load();
+            let blocked_n = if bl.is_empty() {
+                0
+            } else {
+                let n = rows.iter().filter(|r| bl.hits(r.uid, &r.username)).count();
+                rows.retain(|r| !bl.hits(r.uid, &r.username));
+                n
+            };
+            if blocked_n > 0 {
+                eprintln!("（已过滤 {} 条拉黑）", blocked_n);
+            }
             if json_out {
                 println!("{}", serde_json::to_string_pretty(&rows)?);
             } else {
@@ -475,7 +532,12 @@ fn main() -> Result<()> {
         }
         Cmd::Dynamic => {
             let c = read_client()?;
-            let d = c.dynamic()?;
+            let mut d = c.dynamic()?;
+            let bl = auth::Blocklist::load();
+            let blocked_n = filter_blocked_value(&mut d, &bl);
+            if blocked_n > 0 {
+                eprintln!("（已过滤 {} 条拉黑）", blocked_n);
+            }
             if json_out {
                 println!("{}", serde_json::to_string_pretty(&d)?);
             } else {
@@ -570,11 +632,24 @@ fn main() -> Result<()> {
                 q.push_str(&format!("&fid={}", f));
             }
             let html = c.page(&q)?;
-            let rows = parse::thread_rows(&html);
+            let mut rows = parse::thread_rows(&html);
+            let bl = auth::Blocklist::load();
+            let blocked_n = if bl.is_empty() {
+                0
+            } else {
+                let n = rows.iter().filter(|r| bl.hits(r.author_uid, &r.author)).count();
+                rows.retain(|r| !bl.hits(r.author_uid, &r.author));
+                n
+            };
             if json_out {
                 println!("{}", serde_json::to_string_pretty(&rows)?);
             } else {
-                println!("搜索「{}」: {} 条", keyword, rows.len());
+                let note = if blocked_n > 0 {
+                    format!("，已过滤 {} 条拉黑", blocked_n)
+                } else {
+                    String::new()
+                };
+                println!("搜索「{}」: {} 条{}", keyword, rows.len(), note);
                 print_thread_rows(&rows);
             }
         }
@@ -591,6 +666,7 @@ fn main() -> Result<()> {
                 _ => "tid",
             };
             let mut all = Vec::new();
+            let mut maxp = 0u32;
             let first = page.max(1);
             let last = first.saturating_add(pages.min(20) - 1);
             for p in first..=last {
@@ -600,6 +676,7 @@ fn main() -> Result<()> {
                     format!("new-{}-{}.htm", k, p)
                 };
                 let html = c.page(&path)?;
+                maxp = maxp.max(parse::max_page_pat(&html, &format!(r"new-{}-(\d+)", k)));
                 let rows = parse::thread_rows(&html);
                 if rows.is_empty() {
                     break;
@@ -609,13 +686,22 @@ fn main() -> Result<()> {
             if all.is_empty() && !c.has_cookie() {
                 bail!("新主题 feed 需要登录：`kanxue auth login`");
             }
-            let hidden = if ads {
-                0
-            } else {
+            let mut notes = Vec::new();
+            if !ads {
                 let n = all.iter().filter(|r| parse::is_promo(r)).count();
                 all.retain(|r| !parse::is_promo(r));
-                n
-            };
+                if n > 0 {
+                    notes.push(format!("已过滤 {} 条推广", n));
+                }
+            }
+            let bl = auth::Blocklist::load();
+            if !bl.is_empty() {
+                let n = all.iter().filter(|r| bl.hits(r.author_uid, &r.author)).count();
+                all.retain(|r| !bl.hits(r.author_uid, &r.author));
+                if n > 0 {
+                    notes.push(format!("已过滤 {} 条拉黑", n));
+                }
+            }
             if json_out {
                 println!("{}", serde_json::to_string_pretty(&all)?);
             } else {
@@ -624,12 +710,21 @@ fn main() -> Result<()> {
                     "digest" => "最新精华",
                     _ => "新主题",
                 };
-                let note = if hidden > 0 {
-                    format!("，已过滤 {} 条推广", hidden)
+                let pg = if maxp > 0 {
+                    if first == last {
+                        format!("第 {} 页 / 共 {} 页，", first, maxp)
+                    } else {
+                        format!("第 {}~{} 页 / 共 {} 页，", first, last, maxp)
+                    }
                 } else {
                     String::new()
                 };
-                println!("{}（{} 条{}）", label, all.len(), note);
+                let note = if notes.is_empty() {
+                    String::new()
+                } else {
+                    format!("，{}", notes.join("，"))
+                };
+                println!("{}（{}{} 条{}）", label, pg, all.len(), note);
                 print_thread_rows(&all);
             }
         }
@@ -741,6 +836,58 @@ fn main() -> Result<()> {
             let c = write_client()?;
             let msg = c.follow(&uid.to_string())?;
             println!("{}", serde_json::to_string_pretty(&msg)?);
+        }
+        Cmd::Block { target } => {
+            auth::block(&target)?;
+            if json_out {
+                println!("{}", serde_json::to_string_pretty(&auth::blocked())?);
+            } else {
+                println!("已拉黑 {}（`kanxue blocked` 查看，`kanxue unblock {}` 解除）", target, target);
+            }
+        }
+        Cmd::Unblock { target } => {
+            auth::unblock(&target)?;
+            println!("已解除拉黑 {}", target);
+        }
+        Cmd::Blocked => {
+            let list = auth::blocked();
+            if json_out {
+                println!("{}", serde_json::to_string_pretty(&list)?);
+            } else if list.is_empty() {
+                println!("黑名单为空（`kanxue block <uid|用户名>` 添加）");
+            } else {
+                // 数字条目尽量补用户名（需登录态；失败只显 uid）
+                let c = read_client().ok();
+                use fmt::Align::*;
+                let headers = ["#", "uid", "用户名", "匹配方式"];
+                let aligns = [Right, Left, Left, Left];
+                let grid: Vec<Vec<String>> = list
+                    .iter()
+                    .enumerate()
+                    .map(|(i, b)| {
+                        let is_uid = b.chars().all(|ch| ch.is_ascii_digit());
+                        let name = if is_uid {
+                            c.as_ref()
+                                .and_then(|cl| cl.user_public(b).ok())
+                                .and_then(|v| {
+                                    v.get("username")
+                                        .and_then(|u| u.as_str())
+                                        .map(|s| s.to_string())
+                                })
+                                .unwrap_or_default()
+                        } else {
+                            String::new()
+                        };
+                        vec![
+                            (i + 1).to_string(),
+                            if is_uid { b.clone() } else { String::new() },
+                            if is_uid { name } else { b.clone() },
+                            if is_uid { "uid".into() } else { "用户名".into() },
+                        ]
+                    })
+                    .collect();
+                println!("{}", fmt::table(&headers, &aligns, &grid));
+            }
         }
     }
     Ok(())
@@ -997,6 +1144,50 @@ fn emit_list<F: Fn(&Value)>(json_out: bool, d: &Value, human: F) -> Result<()> {
         human(d);
     }
     Ok(())
+}
+
+/// 从 JSON 项提取作者 (uid, username)：兼容 uid/author_uid、username/author。
+fn json_author(it: &Value) -> (u64, String) {
+    let uid = it
+        .get("uid")
+        .or_else(|| it.get("author_uid"))
+        .and_then(|v| {
+            v.as_u64()
+                .or_else(|| v.as_str().and_then(|s| s.parse().ok()))
+        })
+        .unwrap_or(0);
+    let name = it
+        .get("username")
+        .or_else(|| it.get("author"))
+        .and_then(|v| v.as_str())
+        .unwrap_or("")
+        .to_string();
+    (uid, name)
+}
+
+/// Value::Array 就地过滤拉黑用户条目，返回过滤数。
+fn filter_blocked_value(v: &mut Value, bl: &auth::Blocklist) -> usize {
+    let Value::Array(arr) = v else { return 0 };
+    let n = arr
+        .iter()
+        .filter(|it| {
+            let (u, nm) = json_author(it);
+            bl.hits(u, &nm)
+        })
+        .count();
+    arr.retain(|it| {
+        let (u, nm) = json_author(it);
+        !bl.hits(u, &nm)
+    });
+    n
+}
+
+/// {maxpage, threadlist|postlist, ...} 结构里过滤指定键的数组。
+fn filter_blocked_list(d: &mut Value, key: &str, bl: &auth::Blocklist) -> usize {
+    match d.get_mut(key) {
+        Some(v) => filter_blocked_value(v, bl),
+        None => 0,
+    }
 }
 
 /// 给 JSON 里所有含 tid/threadid 的对象补 "url" 字段（user-threads/replies/digests/collection）。
