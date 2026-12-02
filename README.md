@@ -4,6 +4,19 @@
 
 Rust 实现，结构仿 [`zsxq-cli`](../zsxq)：clap 子命令 + reqwest blocking + scraper 解析 + cookie 多账号。
 
+## 安装
+
+Linux / macOS 一键安装（二进制到 `~/.local/bin`，并自动配置 fish/bash/zsh 补全）：
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/LunFengChen/kanxue-cli/master/install.sh | bash
+```
+
+Windows：到 [Releases](https://github.com/LunFengChen/kanxue-cli/releases) 下
+`kanxue-cli-windows-x86_64.exe` 手动放入 PATH（install.sh 不适用）。
+
+或源码编译（rustup 环境）：`cargo build --release`，产物在 `target/release/kanxue`。
+
 ## 功能
 
 **浏览（匿名可用）**

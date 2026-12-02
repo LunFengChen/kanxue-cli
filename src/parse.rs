@@ -21,9 +21,12 @@ fn sel(s: &str) -> Selector {
 }
 
 fn text_of(el: &scraper::ElementRef) -> String {
-    el.text().collect::<String>().split_whitespace().collect::<Vec<_>>().join(" ")
+    el.text()
+        .collect::<String>()
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
 }
-
 
 fn node_all_text(n: &ego_tree::NodeRef<scraper::Node>) -> String {
     n.descendants()
@@ -78,7 +81,7 @@ pub fn forum_list(html_src: &str) -> Vec<Forum> {
                 fup: v.get("fup")?.as_u64()? as u32,
                 name: v.get("name")?.as_str()?.to_string(),
                 rank: v.get("rank")?.as_u64()? as u32,
-                url: forum_url(v.get("fid")?.as_u64()? as u64),
+                url: forum_url(v.get("fid")?.as_u64()?),
             })
         })
         .collect()
@@ -90,8 +93,8 @@ pub fn forum_list(html_src: &str) -> Vec<Forum> {
 pub struct ThreadRow {
     pub tid: u64,
     pub title: String,
-    pub top: u8,          // 0 普通, 1/2/3 置顶级
-    pub digest: bool,     // 精华
+    pub top: u8,      // 0 普通, 1/2/3 置顶级
+    pub digest: bool, // 精华
     pub author_uid: u64,
     pub author: String,
     pub created: String,
@@ -113,6 +116,13 @@ fn user_home_uid(href: &str) -> Option<u64> {
 pub fn thread_rows(html_src: &str) -> Vec<ThreadRow> {
     let doc = Html::parse_document(html_src);
     let row_sel = sel("tr.thread");
+    let re_tid_href = regex::Regex::new(r"thread-(\d+)\.htm").unwrap();
+    let re_thread_exact = regex::Regex::new(r"^thread-\d+\.htm$").unwrap();
+    let re_top = regex::Regex::new(r"top_(\d)").unwrap();
+    let re_icon_top = regex::Regex::new(r"icon-top-(\d)").unwrap();
+    let re_last_date =
+        regex::Regex::new(r"\d{4}-\d{1,2}-\d{1,2}[^\s]*|\d+分钟前|\d+小时前|\d+天前|\d+秒前")
+            .unwrap();
     let mut out = Vec::new();
     for tr in doc.select(&row_sel) {
         let tid: u64 = attr(&tr, "data-tid")
@@ -120,9 +130,13 @@ pub fn thread_rows(html_src: &str) -> Vec<ThreadRow> {
             .or_else(|| {
                 // 兜底：从行内 thread-N.htm 链接抠
                 let a_sel = sel("a[href^='thread-'], a[href^=\"thread-\"]");
-                let re = regex::Regex::new(r"thread-(\d+)\.htm").unwrap();
                 tr.select(&a_sel).find_map(|a| {
-                    re.captures(attr(&a, "href")?)?.get(1)?.as_str().parse().ok()
+                    re_tid_href
+                        .captures(attr(&a, "href")?)?
+                        .get(1)?
+                        .as_str()
+                        .parse()
+                        .ok()
                 })
             })
             .unwrap_or(0);
@@ -136,8 +150,7 @@ pub fn thread_rows(html_src: &str) -> Vec<ThreadRow> {
             let a_sel = sel("a[href]");
             for a in subj.select(&a_sel) {
                 let href = attr(&a, "href").unwrap_or("");
-                let re = regex::Regex::new(r"^thread-\d+\.htm$").unwrap();
-                if re.is_match(href) {
+                if re_thread_exact.is_match(href) {
                     let t = text_of(&a);
                     if !t.is_empty() {
                         title = t;
@@ -153,20 +166,20 @@ pub fn thread_rows(html_src: &str) -> Vec<ThreadRow> {
         // 置顶/精华
         let cls = attr(&tr, "class").unwrap_or("");
         let mut top = 0u8;
-        if let Some(c) = regex::Regex::new(r"top_(\d)").unwrap().captures(cls) {
+        if let Some(c) = re_top.captures(cls) {
             top = c.get(1).unwrap().as_str().parse().unwrap_or(0);
         }
         if top == 0 {
             if let Some(i) = tr.select(&sel("i[class*='icon-top-']")).next() {
-                if let Some(c) = regex::Regex::new(r"icon-top-(\d)")
-                    .unwrap()
-                    .captures(attr(&i, "class").unwrap_or(""))
-                {
+                if let Some(c) = re_icon_top.captures(attr(&i, "class").unwrap_or("")) {
                     top = c.get(1).unwrap().as_str().parse().unwrap_or(0);
                 }
             }
         }
-        let digest = tr.select(&sel("[class*='icon-digest'], .icon-digest")).next().is_some()
+        let digest = tr
+            .select(&sel("[class*='icon-digest'], .icon-digest"))
+            .next()
+            .is_some()
             || cls.contains("digest");
 
         // 作者（第一行 hidden-sm 的 username）
@@ -193,11 +206,7 @@ pub fn thread_rows(html_src: &str) -> Vec<ThreadRow> {
                 // 父容器文本里抠日期（"@X1天前" → "1天前"）
                 if let Some(par) = a.parent() {
                     let t = node_all_text(&par);
-                    let dre = regex::Regex::new(
-                        r"\d{4}-\d{1,2}-\d{1,2}[^\s]*|\d+分钟前|\d+小时前|\d+天前|\d+秒前",
-                    )
-                    .unwrap();
-                    if let Some(m) = dre.find(&t) {
+                    if let Some(m) = re_last_date.find(&t) {
                         last_date = m.as_str().to_string();
                     }
                 }
@@ -213,7 +222,8 @@ pub fn thread_rows(html_src: &str) -> Vec<ThreadRow> {
                 .filter_map(|s| {
                     let t = text_of(&s);
                     let t = t.trim();
-                    if t.chars().all(|c| c.is_ascii_digit() || c == 'w' || c == 'W' || c == ',')
+                    if t.chars()
+                        .all(|c| c.is_ascii_digit() || c == 'w' || c == 'W' || c == ',')
                         && !t.is_empty()
                     {
                         Some(parse_count(t))
@@ -314,7 +324,10 @@ pub struct ThreadPage {
 }
 
 fn first_text(doc: &Html, s: &str) -> String {
-    doc.select(&sel(s)).next().map(|e| text_of(&e)).unwrap_or_default()
+    doc.select(&sel(s))
+        .next()
+        .map(|e| text_of(&e))
+        .unwrap_or_default()
 }
 
 fn html_inner_md(el: &scraper::ElementRef) -> String {
@@ -358,17 +371,15 @@ pub fn parse_thread(html_src: &str, tid: u64) -> ThreadPage {
     if let Some(d) = head.select(&sel("span.date")).next() {
         let t = text_of(&d);
         let dre = regex::Regex::new(r"\d{4}-\d{1,2}-\d{1,2}\s+\d{1,2}:\d{2}").unwrap();
-        created = dre
-            .find(&t)
-            .map(|m| m.as_str().to_string())
-            .unwrap_or(t);
+        created = dre.find(&t).map(|m| m.as_str().to_string()).unwrap_or(t);
     }
     // 浏览数：头部里 svg 图标紧邻的数字 span（与版块行同构）
     for sp in head.select(&sel("svg + span")) {
         let t = text_of(&sp);
         let t = t.trim();
         if !t.is_empty()
-            && t.chars().all(|c| c.is_ascii_digit() || c == 'w' || c == 'W' || c == ',')
+            && t.chars()
+                .all(|c| c.is_ascii_digit() || c == 'w' || c == 'W' || c == ',')
         {
             views = parse_count(t);
             break;
@@ -381,7 +392,8 @@ pub fn parse_thread(html_src: &str, tid: u64) -> ThreadPage {
                 let t = text_of(&sp);
                 let t = t.trim();
                 if !t.is_empty()
-                    && t.chars().all(|c| c.is_ascii_digit() || c == 'w' || c == 'W' || c == ',')
+                    && t.chars()
+                        .all(|c| c.is_ascii_digit() || c == 'w' || c == 'W' || c == ',')
                 {
                     views = parse_count(t);
                     break 'outer;
@@ -406,7 +418,10 @@ pub fn parse_thread(html_src: &str, tid: u64) -> ThreadPage {
     }
     if content.is_empty() {
         // rich html 首楼
-        if let Some(m) = doc.select(&sel("div.message_rich_type, div.message")).next() {
+        if let Some(m) = doc
+            .select(&sel("div.message_rich_type, div.message"))
+            .next()
+        {
             content = html_inner_md(&m);
         }
     }
@@ -419,7 +434,9 @@ pub fn parse_thread(html_src: &str, tid: u64) -> ThreadPage {
     // 回帖行
     let mut posts = Vec::new();
     for tr in doc.select(&sel("tr.post[data-pid]")) {
-        let pid: u64 = attr(&tr, "data-pid").and_then(|s| s.parse().ok()).unwrap_or(0);
+        let pid: u64 = attr(&tr, "data-pid")
+            .and_then(|s| s.parse().ok())
+            .unwrap_or(0);
         if pid == 0 {
             continue;
         }
@@ -446,7 +463,9 @@ pub fn parse_thread(html_src: &str, tid: u64) -> ThreadPage {
         }
         if uid == 0 {
             if let Some(a) = tr.select(&sel("[data-uid]")).next() {
-                uid = attr(&a, "data-uid").and_then(|s| s.parse().ok()).unwrap_or(0);
+                uid = attr(&a, "data-uid")
+                    .and_then(|s| s.parse().ok())
+                    .unwrap_or(0);
             }
         }
         let floor = tr
@@ -523,6 +542,7 @@ pub struct HotRow {
 /// thread-hotlist-all-{0..3}.htm：0月 1季 2年 3周
 pub fn hot_rows(html_src: &str) -> Vec<HotRow> {
     let doc = Html::parse_document(html_src);
+    let re_tid = regex::Regex::new(r"thread-(\d+)\.htm").unwrap();
     let mut out = Vec::new();
     for tr in doc.select(&sel("#arctilelist tr, table.table tbody tr")) {
         let tds: Vec<_> = tr.select(&sel("td")).collect();
@@ -532,16 +552,11 @@ pub fn hot_rows(html_src: &str) -> Vec<HotRow> {
         let rank = text_of(&tds[0]).parse::<u32>().unwrap_or(0);
         let a_t = tds[1].select(&sel("a[href*='thread-']")).next();
         let a_u = tds[2].select(&sel("a[href*='user-home-']")).next();
-        let (Some(a_t), Some(a_u)) = (a_t, a_u) else { continue };
+        let (Some(a_t), Some(a_u)) = (a_t, a_u) else {
+            continue;
+        };
         let tid = attr(&a_t, "href")
-            .and_then(|h| {
-                regex::Regex::new(r"thread-(\d+)\.htm")
-                    .unwrap()
-                    .captures(h)?
-                    .get(1)?
-                    .as_str()
-                    .parse().ok()
-            })
+            .and_then(|h| re_tid.captures(h)?.get(1)?.as_str().parse().ok())
             .unwrap_or(0);
         out.push(HotRow {
             rank,

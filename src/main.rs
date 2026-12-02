@@ -67,7 +67,12 @@ kanxue —— 看雪安全社区 CLI
 ";
 
 #[derive(Parser)]
-#[command(name = "kanxue", version, disable_help_flag = true, disable_version_flag = true)]
+#[command(
+    name = "kanxue",
+    version,
+    disable_help_flag = true,
+    disable_version_flag = true
+)]
 struct Cli {
     #[command(flatten)]
     help: HelpFlag,
@@ -180,9 +185,7 @@ enum Cmd {
         ads: bool,
     },
     /// 收藏列表（默认自己，需登录）
-    Collection {
-        uid: Option<u64>,
-    },
+    Collection { uid: Option<u64> },
     /// 当前登录用户
     Me,
     /// 每日签到
@@ -257,7 +260,7 @@ fn main() -> Result<()> {
     let account = cli.account.as_deref();
 
     // 读操作：账号不存在时回落匿名；写操作：严格要求登录
-    let read_client = || -> Result<KxClient> { Ok(KxClient::for_account(account)?) };
+    let read_client = || -> Result<KxClient> { KxClient::for_account(account) };
     let write_client = || -> Result<KxClient> {
         let c = KxClient::for_account(account)?;
         if !c.has_cookie() {
@@ -326,7 +329,10 @@ fn main() -> Result<()> {
             }
             let bl = auth::Blocklist::load();
             if !bl.is_empty() {
-                let n = all.iter().filter(|r| bl.hits(r.author_uid, &r.author)).count();
+                let n = all
+                    .iter()
+                    .filter(|r| bl.hits(r.author_uid, &r.author))
+                    .count();
                 all.retain(|r| !bl.hits(r.author_uid, &r.author));
                 if n > 0 {
                     notes.push(format!("已过滤 {} 条拉黑", n));
@@ -353,7 +359,11 @@ fn main() -> Result<()> {
                 print_thread_rows(&all);
             }
         }
-        Cmd::Thread { tid, pages, op_only } => {
+        Cmd::Thread {
+            tid,
+            pages,
+            op_only,
+        } => {
             let c = read_client()?;
             let maxp = if pages == 0 { 20 } else { pages.min(50) };
             let mut first = None;
@@ -470,17 +480,27 @@ fn main() -> Result<()> {
                     .take(limit)
                     .enumerate()
                     .map(|(i, it)| {
-                        let rank = num(it, "rank").max(0);
+                        let rank = num(it, "rank");
                         let rank = if rank == 0 { i as u64 + 1 } else { rank };
                         let name = it.get("username").and_then(|v| v.as_str()).unwrap_or("?");
-                        let uid = it.get("uid").and_then(|v| v.as_u64().or_else(|| v.as_str().and_then(|s| s.parse().ok()))).unwrap_or(0);
+                        let uid = it
+                            .get("uid")
+                            .and_then(|v| {
+                                v.as_u64()
+                                    .or_else(|| v.as_str().and_then(|s| s.parse().ok()))
+                            })
+                            .unwrap_or(0);
                         let pts = num(it, "points");
                         vec![
                             rank.to_string(),
                             fmt::truncate_w(name, 20),
                             pts.to_string(),
                             uid.to_string(),
-                            if uid > 0 { parse::user_url(uid) } else { String::new() },
+                            if uid > 0 {
+                                parse::user_url(uid)
+                            } else {
+                                String::new()
+                            },
                         ]
                     })
                     .collect();
@@ -550,14 +570,25 @@ fn main() -> Result<()> {
                     .take(50)
                     .map(|it| {
                         let user = it.get("username").and_then(|v| v.as_str()).unwrap_or("?");
-                        let tid = it.get("tid").and_then(|v| v.as_u64().or_else(|| v.as_str().and_then(|s| s.parse().ok()))).unwrap_or(0);
-                        let subj = unescape(it.get("subject").and_then(|v| v.as_str()).unwrap_or(""));
+                        let tid = it
+                            .get("tid")
+                            .and_then(|v| {
+                                v.as_u64()
+                                    .or_else(|| v.as_str().and_then(|s| s.parse().ok()))
+                            })
+                            .unwrap_or(0);
+                        let subj =
+                            unescape(it.get("subject").and_then(|v| v.as_str()).unwrap_or(""));
                         let ev = it.get("event").and_then(|v| v.as_str()).unwrap_or("");
                         vec![
                             user.to_string(),
                             ev.to_string(),
                             fmt::truncate_w(&subj, 60),
-                            if tid > 0 { parse::thread_url(tid) } else { String::new() },
+                            if tid > 0 {
+                                parse::thread_url(tid)
+                            } else {
+                                String::new()
+                            },
                         ]
                     })
                     .collect();
@@ -567,8 +598,16 @@ fn main() -> Result<()> {
         Cmd::Articles { cate, page } => {
             let c = read_client()?;
             const CATS: &[(&str, &str)] = &[
-                ("0", "资讯"), ("1", "逆向"), ("2", "移动"), ("3", "漏洞"), ("4", "开发"),
-                ("5", "IoT"), ("6", "WEB"), ("7", "CTF"), ("9", "业务安全"), ("13", "AI技术"),
+                ("0", "资讯"),
+                ("1", "逆向"),
+                ("2", "移动"),
+                ("3", "漏洞"),
+                ("4", "开发"),
+                ("5", "IoT"),
+                ("6", "WEB"),
+                ("7", "CTF"),
+                ("9", "业务安全"),
+                ("13", "AI技术"),
             ];
             let resolve = |s: &str| -> Option<&'static str> {
                 CATS.iter()
@@ -577,12 +616,24 @@ fn main() -> Result<()> {
             };
             if let Some(cs) = cate.as_deref() {
                 let id = resolve(cs).with_context(|| {
-                    format!("未知栏目 '{}'，可选：{}", cs, CATS.iter().map(|(_, n)| *n).collect::<Vec<_>>().join("/"))
+                    format!(
+                        "未知栏目 '{}'，可选：{}",
+                        cs,
+                        CATS.iter().map(|(_, n)| *n).collect::<Vec<_>>().join("/")
+                    )
                 })?;
-                let label = CATS.iter().find(|(i, _)| *i == id).map(|(_, n)| *n).unwrap_or(id);
+                let label = CATS
+                    .iter()
+                    .find(|(i, _)| *i == id)
+                    .map(|(_, n)| *n)
+                    .unwrap_or(id);
                 let d = c.www_api_get(&format!("index-thread_list-{}-{}.htm", id, page))?;
                 let msg = KxClient::checked(d)?;
-                let all = msg.get("list").and_then(|v| v.as_array()).cloned().unwrap_or_default();
+                let all = msg
+                    .get("list")
+                    .and_then(|v| v.as_array())
+                    .cloned()
+                    .unwrap_or_default();
                 let total = msg.get("totalnum").and_then(|v| v.as_u64()).unwrap_or(0);
                 let maxp = msg.get("maxpage").and_then(|v| v.as_u64()).unwrap_or(1);
                 if json_out {
@@ -603,7 +654,11 @@ fn main() -> Result<()> {
                 for (id, name) in CATS {
                     let d = c.www_api_get(&format!("index-thread_list-{}-1.htm", id))?;
                     let msg = KxClient::checked(d).unwrap_or(Value::Null);
-                    let arr = msg.get("list").and_then(|v| v.as_array()).cloned().unwrap_or_default();
+                    let arr = msg
+                        .get("list")
+                        .and_then(|v| v.as_array())
+                        .cloned()
+                        .unwrap_or_default();
                     if !arr.is_empty() {
                         sections.push((name.to_string(), arr));
                     }
@@ -637,7 +692,10 @@ fn main() -> Result<()> {
             let blocked_n = if bl.is_empty() {
                 0
             } else {
-                let n = rows.iter().filter(|r| bl.hits(r.author_uid, &r.author)).count();
+                let n = rows
+                    .iter()
+                    .filter(|r| bl.hits(r.author_uid, &r.author))
+                    .count();
                 rows.retain(|r| !bl.hits(r.author_uid, &r.author));
                 n
             };
@@ -696,7 +754,10 @@ fn main() -> Result<()> {
             }
             let bl = auth::Blocklist::load();
             if !bl.is_empty() {
-                let n = all.iter().filter(|r| bl.hits(r.author_uid, &r.author)).count();
+                let n = all
+                    .iter()
+                    .filter(|r| bl.hits(r.author_uid, &r.author))
+                    .count();
                 all.retain(|r| !bl.hits(r.author_uid, &r.author));
                 if n > 0 {
                     notes.push(format!("已过滤 {} 条拉黑", n));
@@ -739,12 +800,9 @@ fn main() -> Result<()> {
             if let Value::Object(map) = &mut d {
                 let keys: Vec<String> = map.keys().cloned().collect();
                 for k in keys {
-                    if let (Ok(t), Some(obj)) = (k.parse::<u64>(), map.get_mut(&k)) {
-                        if let Value::Object(m) = obj {
-                            m.entry("tid".to_string())
-                                .or_insert(Value::from(t));
-                            m.insert("url".to_string(), Value::String(parse::thread_url(t)));
-                        }
+                    if let (Ok(t), Some(Value::Object(m))) = (k.parse::<u64>(), map.get_mut(&k)) {
+                        m.entry("tid".to_string()).or_insert(Value::from(t));
+                        m.insert("url".to_string(), Value::String(parse::thread_url(t)));
                     }
                 }
             }
@@ -781,17 +839,29 @@ fn main() -> Result<()> {
         Cmd::Signin => {
             let c = write_client()?;
             let st = c.signin_status()?;
-            let already = st.get("message").and_then(|m| m.as_str()).unwrap_or("").contains("已签")
+            let already = st
+                .get("message")
+                .and_then(|m| m.as_str())
+                .unwrap_or("")
+                .contains("已签")
                 || st.get("code").and_then(|v| v.as_str()) == Some("0");
             if already {
                 println!("今天已签到");
                 return Ok(());
             }
             let msg = c.signin()?;
-            let text = msg.as_str().map(|s| s.to_string()).unwrap_or_else(|| msg.to_string());
+            let text = msg
+                .as_str()
+                .map(|s| s.to_string())
+                .unwrap_or_else(|| msg.to_string());
             println!("{}", text);
         }
-        Cmd::Post { fid, title, content, digest: _ } => {
+        Cmd::Post {
+            fid,
+            title,
+            content,
+            digest: _,
+        } => {
             let c = write_client()?;
             let body = read_content(content)?;
             // 看雪发帖端点：thread-create-{fid}.htm，字段 subject/message（与 XiunoBBS 一致）
@@ -802,13 +872,20 @@ fn main() -> Result<()> {
             let tid = msg
                 .get("tid")
                 .or_else(|| msg.get("threadid"))
-                .and_then(|v| v.as_u64().or_else(|| v.as_str().and_then(|s| s.parse().ok())));
+                .and_then(|v| {
+                    v.as_u64()
+                        .or_else(|| v.as_str().and_then(|s| s.parse().ok()))
+                });
             println!("{}", serde_json::to_string_pretty(&msg)?);
             if let Some(t) = tid {
                 println!("已发帖: https://bbs.kanxue.com/thread-{}.htm", t);
             }
         }
-        Cmd::Reply { tid, content, quote } => {
+        Cmd::Reply {
+            tid,
+            content,
+            quote,
+        } => {
             let c = write_client()?;
             let body = read_content(Some(content))?;
             let q = quote.map(|p| p.to_string());
@@ -842,7 +919,10 @@ fn main() -> Result<()> {
             if json_out {
                 println!("{}", serde_json::to_string_pretty(&auth::blocked())?);
             } else {
-                println!("已拉黑 {}（`kanxue blocked` 查看，`kanxue unblock {}` 解除）", target, target);
+                println!(
+                    "已拉黑 {}（`kanxue blocked` 查看，`kanxue unblock {}` 解除）",
+                    target, target
+                );
             }
         }
         Cmd::Unblock { target } => {
@@ -882,7 +962,11 @@ fn main() -> Result<()> {
                             (i + 1).to_string(),
                             if is_uid { b.clone() } else { String::new() },
                             if is_uid { name } else { b.clone() },
-                            if is_uid { "uid".into() } else { "用户名".into() },
+                            if is_uid {
+                                "uid".into()
+                            } else {
+                                "用户名".into()
+                            },
                         ]
                     })
                     .collect();
@@ -933,20 +1017,22 @@ fn auth_cmd(cmd: AuthCmd, json_out: bool) -> Result<()> {
             let c = KxClient::new(&ck)?;
             let (ok, uid) = c.check_login();
             let username = if ok && !uid.is_empty() {
-                c.user_public(&uid)
-                    .ok()
-                    .and_then(|v| {
-                        v.get("username")
-                            .and_then(|u| u.as_str())
-                            .map(|s| s.to_string())
-                    })
+                c.user_public(&uid).ok().and_then(|v| {
+                    v.get("username")
+                        .and_then(|u| u.as_str())
+                        .map(|s| s.to_string())
+                })
             } else {
                 None
             };
             auth::login(
                 &name,
                 &ck,
-                if ok && !uid.is_empty() { Some(&uid) } else { None },
+                if ok && !uid.is_empty() {
+                    Some(&uid)
+                } else {
+                    None
+                },
                 username.as_deref(),
             )?;
             if json_out {
@@ -961,10 +1047,18 @@ fn auth_cmd(cmd: AuthCmd, json_out: bool) -> Result<()> {
                     .as_deref()
                     .map(|u| format!("{}(uid={})", u, uid))
                     .unwrap_or_else(|| format!("uid={}", uid));
-                println!("✓ 已登录为 {}（账号 {}），凭据存于 {}", who, name, auth::store_display());
+                println!(
+                    "✓ 已登录为 {}（账号 {}），凭据存于 {}",
+                    who,
+                    name,
+                    auth::store_display()
+                );
                 println!("  主页：https://bbs.kanxue.com/user-home-{}.htm", uid);
             } else {
-                println!("⚠ cookie 已保存（账号 {}），但自检未确认登录态——可能已过期或缺 bbs_sid。", name);
+                println!(
+                    "⚠ cookie 已保存（账号 {}），但自检未确认登录态——可能已过期或缺 bbs_sid。",
+                    name
+                );
                 println!("  存储位置：{}", auth::store_display());
             }
         }
@@ -980,12 +1074,19 @@ fn auth_cmd(cmd: AuthCmd, json_out: bool) -> Result<()> {
                         })
                     })
                     .collect();
-                println!("{}", serde_json::to_string_pretty(&json!({"accounts": arr}))?);
+                println!(
+                    "{}",
+                    serde_json::to_string_pretty(&json!({"accounts": arr}))?
+                );
             } else if accounts.is_empty() {
                 println!("无账号。`kanxue auth login` 粘贴 cookie 登录。");
             } else {
                 for (n, a) in accounts {
-                    let mark = if Some(&n) == active.as_ref() { "*" } else { " " };
+                    let mark = if Some(&n) == active.as_ref() {
+                        "*"
+                    } else {
+                        " "
+                    };
                     let who = match (&a.username, &a.uid) {
                         (Some(u), Some(id)) => format!("  {} uid={}", u, id),
                         (Some(u), None) => format!("  {}", u),
@@ -1000,54 +1101,50 @@ fn auth_cmd(cmd: AuthCmd, json_out: bool) -> Result<()> {
             auth::set_active(&name)?;
             println!("已切换到账号 {}", name);
         }
-        AuthCmd::Status => {
-            match auth::active() {
-                None => println!("未登录。`kanxue auth login` 粘贴 cookie。"),
-                Some((name, acc)) => {
-                    let c = KxClient::new(&acc.cookie)?;
-                    let (ok, uid) = c.check_login();
-                    let uid = if uid.is_empty() {
-                        acc.uid.clone().unwrap_or_default()
-                    } else {
-                        uid
-                    };
-                    let username = acc.username.clone().unwrap_or_default();
-                    if json_out {
-                        println!(
-                            "{}",
-                            serde_json::to_string_pretty(&json!({
-                                "account": name, "logged_in": ok, "uid": uid, "username": username
-                            }))?
-                        );
-                    } else {
-                        println!("账号：{}", name);
-                        if !username.is_empty() {
-                            println!("用户：{}", username);
-                        }
-                        println!("登录态：{}", if ok { "有效" } else { "无效/过期" });
-                        if !uid.is_empty() {
-                            println!("uid：{}", uid);
-                            println!("主页：https://bbs.kanxue.com/user-home-{}.htm", uid);
-                        }
+        AuthCmd::Status => match auth::active() {
+            None => println!("未登录。`kanxue auth login` 粘贴 cookie。"),
+            Some((name, acc)) => {
+                let c = KxClient::new(&acc.cookie)?;
+                let (ok, uid) = c.check_login();
+                let uid = if uid.is_empty() {
+                    acc.uid.clone().unwrap_or_default()
+                } else {
+                    uid
+                };
+                let username = acc.username.clone().unwrap_or_default();
+                if json_out {
+                    println!(
+                        "{}",
+                        serde_json::to_string_pretty(&json!({
+                            "account": name, "logged_in": ok, "uid": uid, "username": username
+                        }))?
+                    );
+                } else {
+                    println!("账号：{}", name);
+                    if !username.is_empty() {
+                        println!("用户：{}", username);
+                    }
+                    println!("登录态：{}", if ok { "有效" } else { "无效/过期" });
+                    if !uid.is_empty() {
+                        println!("uid：{}", uid);
+                        println!("主页：https://bbs.kanxue.com/user-home-{}.htm", uid);
                     }
                 }
             }
-        }
-        AuthCmd::Logout { name } => {
-            match name {
-                Some(n) => {
+        },
+        AuthCmd::Logout { name } => match name {
+            Some(n) => {
+                auth::remove(&n)?;
+                println!("已删除账号 {}", n);
+            }
+            None => match auth::active() {
+                Some((n, _)) => {
                     auth::remove(&n)?;
-                    println!("已删除账号 {}", n);
+                    println!("已退出账号 {}", n);
                 }
-                None => match auth::active() {
-                    Some((n, _)) => {
-                        auth::remove(&n)?;
-                        println!("已退出账号 {}", n);
-                    }
-                    None => println!("当前无激活账号。"),
-                },
-            }
-        }
+                None => println!("当前无激活账号。"),
+            },
+        },
     }
     Ok(())
 }
@@ -1126,7 +1223,7 @@ fn forum_name(html: &str) -> String {
     let doc = scraper::Html::parse_document(html);
     let sel = scraper::Selector::parse(".breadcrumb a[href*='forum-']").unwrap();
     doc.select(&sel)
-        .last()
+        .next_back()
         .map(|e| {
             e.text()
                 .collect::<String>()
@@ -1217,8 +1314,16 @@ fn inject_tid_urls(v: &mut Value) {
 
 /// www 文章 feed 行：{subject, brief, views, create_date_fmt, tags, userinfo.username, source_url, articleid, is_bbs_digest, is_external_link}
 fn article_url(it: &Value) -> String {
-    let ext = it.get("is_external_link").and_then(|v| v.as_u64()).unwrap_or(0) == 1;
-    let bbs = it.get("is_bbs_digest").and_then(|v| v.as_u64()).unwrap_or(0) >= 1;
+    let ext = it
+        .get("is_external_link")
+        .and_then(|v| v.as_u64())
+        .unwrap_or(0)
+        == 1;
+    let bbs = it
+        .get("is_bbs_digest")
+        .and_then(|v| v.as_u64())
+        .unwrap_or(0)
+        >= 1;
     let src = it.get("source_url").and_then(|v| v.as_str()).unwrap_or("");
     if (ext || bbs) && !src.is_empty() {
         return format!("{}?style=1", src);
@@ -1241,11 +1346,24 @@ fn print_articles(arr: &[Value]) {
                 .and_then(|v| v.as_str())
                 .unwrap_or("?");
             let views = num(it, "views");
-            let date = it.get("create_date_fmt").and_then(|v| v.as_str()).unwrap_or("");
+            let date = it
+                .get("create_date_fmt")
+                .and_then(|v| v.as_str())
+                .unwrap_or("");
             let tags = it.get("tags").and_then(|v| v.as_str()).unwrap_or("");
-            let badge = if it.get("is_external_link").and_then(|v| v.as_u64()).unwrap_or(0) == 1 {
+            let badge = if it
+                .get("is_external_link")
+                .and_then(|v| v.as_u64())
+                .unwrap_or(0)
+                == 1
+            {
                 "链"
-            } else if it.get("is_bbs_digest").and_then(|v| v.as_u64()).unwrap_or(0) >= 1 {
+            } else if it
+                .get("is_bbs_digest")
+                .and_then(|v| v.as_u64())
+                .unwrap_or(0)
+                >= 1
+            {
                 "帖"
             } else {
                 "文"
@@ -1272,7 +1390,11 @@ fn print_forums(forums: &[parse::Forum]) {
     let mut children: std::collections::HashMap<u32, Vec<&parse::Forum>> =
         std::collections::HashMap::new();
     for f in forums {
-        let parent = if f.fup == 0 || !ids.contains(&f.fup) { 0 } else { f.fup };
+        let parent = if f.fup == 0 || !ids.contains(&f.fup) {
+            0
+        } else {
+            f.fup
+        };
         children.entry(parent).or_default().push(f);
     }
     for v in children.values_mut() {
@@ -1287,7 +1409,13 @@ fn print_forums(forums: &[parse::Forum]) {
     ) {
         if let Some(kids) = children.get(&parent) {
             for k in kids {
-                lines.push(format!("{}{}  fid={}  {}", "  ".repeat(depth), k.name, k.fid, k.url));
+                lines.push(format!(
+                    "{}{}  fid={}  {}",
+                    "  ".repeat(depth),
+                    k.name,
+                    k.fid,
+                    k.url
+                ));
                 walk(children, k.fid, depth + 1, lines);
             }
         }
@@ -1300,7 +1428,17 @@ fn print_forums(forums: &[parse::Forum]) {
 
 fn print_thread_rows(rows: &[parse::ThreadRow]) {
     use fmt::Align::*;
-    let headers = ["标记", "TID", "标题", "作者", "发布", "浏览", "回复", "最后回复", "链接"];
+    let headers = [
+        "标记",
+        "TID",
+        "标题",
+        "作者",
+        "发布",
+        "浏览",
+        "回复",
+        "最后回复",
+        "链接",
+    ];
     let aligns = [Left, Left, Left, Left, Left, Right, Right, Left, Left];
     let grid: Vec<Vec<String>> = rows
         .iter()
@@ -1337,8 +1475,11 @@ fn print_thread_rows(rows: &[parse::ThreadRow]) {
 }
 
 fn print_thread(tp: &parse::ThreadPage, posts: &[parse::Post], op_only: bool) {
-    let flags = if tp.top > 0 { format!("[置顶{}] ", tp.top) } else { String::new() }
-        + if tp.digest { "[精华] " } else { "" };
+    let flags = if tp.top > 0 {
+        format!("[置顶{}] ", tp.top)
+    } else {
+        String::new()
+    } + if tp.digest { "[精华] " } else { "" };
     println!("{}{}", flags, tp.title);
     println!(
         "t-{}  楼主 {}(uid {})  {}  浏览 {} 回复 {}",
@@ -1357,7 +1498,10 @@ fn print_thread(tp: &parse::ThreadPage, posts: &[parse::Post], op_only: bool) {
     if !op_only {
         for p in posts {
             println!("────────────────────────────────────────");
-            println!("#{} {}(uid {})  {}  赞{}", p.floor, p.username, p.uid, p.date, p.likes);
+            println!(
+                "#{} {}(uid {})  {}  赞{}",
+                p.floor, p.username, p.uid, p.date, p.likes
+            );
             println!("{}", p.content);
         }
     }
@@ -1374,12 +1518,39 @@ fn print_threadlist_json(arr: &Value) {
     let grid: Vec<Vec<String>> = list
         .iter()
         .map(|it| {
-            let tid = it.get("tid").and_then(|v| v.as_u64().or_else(|| v.as_str().and_then(|s| s.parse().ok()))).unwrap_or(0);
+            let tid = it
+                .get("tid")
+                .and_then(|v| {
+                    v.as_u64()
+                        .or_else(|| v.as_str().and_then(|s| s.parse().ok()))
+                })
+                .unwrap_or(0);
             let subj = unescape(it.get("subject").and_then(|v| v.as_str()).unwrap_or(""));
-            let views = it.get("views").and_then(|v| v.as_u64().or_else(|| v.as_str().and_then(|s| s.parse().ok()))).unwrap_or(0);
-            let posts = it.get("posts").and_then(|v| v.as_u64().or_else(|| v.as_str().and_then(|s| s.parse().ok()))).unwrap_or(0);
-            let likes = it.get("likes").and_then(|v| v.as_u64().or_else(|| v.as_str().and_then(|s| s.parse().ok()))).unwrap_or(0);
-            let date = it.get("create_date_fmt").and_then(|v| v.as_str()).unwrap_or("");
+            let views = it
+                .get("views")
+                .and_then(|v| {
+                    v.as_u64()
+                        .or_else(|| v.as_str().and_then(|s| s.parse().ok()))
+                })
+                .unwrap_or(0);
+            let posts = it
+                .get("posts")
+                .and_then(|v| {
+                    v.as_u64()
+                        .or_else(|| v.as_str().and_then(|s| s.parse().ok()))
+                })
+                .unwrap_or(0);
+            let likes = it
+                .get("likes")
+                .and_then(|v| {
+                    v.as_u64()
+                        .or_else(|| v.as_str().and_then(|s| s.parse().ok()))
+                })
+                .unwrap_or(0);
+            let date = it
+                .get("create_date_fmt")
+                .and_then(|v| v.as_str())
+                .unwrap_or("");
             let tags = it
                 .get("tag")
                 .or_else(|| it.get("tags"))
@@ -1397,7 +1568,11 @@ fn print_threadlist_json(arr: &Value) {
                 likes.to_string(),
                 date.to_string(),
                 fmt::truncate_w(&tags, 18),
-                if tid > 0 { parse::thread_url(tid) } else { String::new() },
+                if tid > 0 {
+                    parse::thread_url(tid)
+                } else {
+                    String::new()
+                },
             ]
         })
         .collect();
@@ -1415,20 +1590,33 @@ fn print_postlist(arr: &Value) {
     let grid: Vec<Vec<String>> = list
         .iter()
         .map(|it| {
-            let tid = it.get("tid").and_then(|v| v.as_u64().or_else(|| v.as_str().and_then(|s| s.parse().ok()))).unwrap_or(0);
-            let pid = it.get("pid").and_then(|v| v.as_u64().or_else(|| v.as_str().and_then(|s| s.parse().ok()))).unwrap_or(0);
+            let tid = it
+                .get("tid")
+                .and_then(|v| {
+                    v.as_u64()
+                        .or_else(|| v.as_str().and_then(|s| s.parse().ok()))
+                })
+                .unwrap_or(0);
+            let pid = it
+                .get("pid")
+                .and_then(|v| {
+                    v.as_u64()
+                        .or_else(|| v.as_str().and_then(|s| s.parse().ok()))
+                })
+                .unwrap_or(0);
             let user = it.get("username").and_then(|v| v.as_str()).unwrap_or("?");
-            let date = it.get("create_date_fmt").and_then(|v| v.as_str()).unwrap_or("");
+            let date = it
+                .get("create_date_fmt")
+                .and_then(|v| v.as_str())
+                .unwrap_or("");
             let msg = it.get("message").or_else(|| it.get("message_fmt"));
             let text = msg
                 .and_then(|m| {
-                    m.as_str()
-                        .map(|s| s.to_string())
-                        .or_else(|| {
-                            // message_fmt 可能是 HTML
-                            let h = m.as_str()?;
-                            Some(fmt::html_to_text(&scraper::Html::parse_fragment(h)))
-                        })
+                    m.as_str().map(|s| s.to_string()).or_else(|| {
+                        // message_fmt 可能是 HTML
+                        let h = m.as_str()?;
+                        Some(fmt::html_to_text(&scraper::Html::parse_fragment(h)))
+                    })
                 })
                 .unwrap_or_default();
             vec![
@@ -1436,7 +1624,11 @@ fn print_postlist(arr: &Value) {
                 user.to_string(),
                 date.to_string(),
                 fmt::truncate_w(&unescape(&text), 72),
-                if tid > 0 { parse::thread_url(tid) } else { String::new() },
+                if tid > 0 {
+                    parse::thread_url(tid)
+                } else {
+                    String::new()
+                },
             ]
         })
         .collect();
@@ -1460,14 +1652,25 @@ fn print_collection(d: &Value) {
         .take(100)
         .map(|(k, v)| {
             let subj = unescape(v.get("subject").and_then(|x| x.as_str()).unwrap_or(""));
-            let tid = v.get("tid").and_then(|x| x.as_u64()).map(|n| n.to_string()).unwrap_or_else(|| (*k).clone());
+            let tid = v
+                .get("tid")
+                .and_then(|x| x.as_u64())
+                .map(|n| n.to_string())
+                .unwrap_or_else(|| (*k).clone());
             let tid_num = tid.parse::<u64>().unwrap_or(0);
-            let date = v.get("create_date_fmt").and_then(|x| x.as_str()).unwrap_or("");
+            let date = v
+                .get("create_date_fmt")
+                .and_then(|x| x.as_str())
+                .unwrap_or("");
             vec![
                 format!("t-{}", tid),
                 fmt::truncate_w(&subj, 60),
                 date.to_string(),
-                if tid_num > 0 { parse::thread_url(tid_num) } else { String::new() },
+                if tid_num > 0 {
+                    parse::thread_url(tid_num)
+                } else {
+                    String::new()
+                },
             ]
         })
         .collect();
@@ -1489,14 +1692,22 @@ fn print_user(uid: &str, public: &Value, gid: &Value, cult: &Value, radar: &Valu
     }
     let realm = {
         let r = g(cult, "realm");
-        if r.is_empty() { g(gid, "level") } else { r }
+        if r.is_empty() {
+            g(gid, "level")
+        } else {
+            r
+        }
     };
     let next = g(cult, "next_realm");
     println!(
         "uid={}  境界:{}{}  组:{}  排名:{}",
         uid,
         realm,
-        if next.is_empty() { String::new() } else { format!("→{}", next) },
+        if next.is_empty() {
+            String::new()
+        } else {
+            format!("→{}", next)
+        },
         g(gid, "group"),
         g(public, "rank")
     );
@@ -1528,7 +1739,10 @@ fn print_user(uid: &str, public: &Value, gid: &Value, cult: &Value, radar: &Valu
     }
     let avatar = g(public, "avatar_url");
     if !avatar.is_empty() && !avatar.starts_with("static/") {
-        println!("头像 https://bbs.kanxue.com/{}", avatar.trim_start_matches('/'));
+        println!(
+            "头像 https://bbs.kanxue.com/{}",
+            avatar.trim_start_matches('/')
+        );
     }
 }
 
@@ -1555,4 +1769,3 @@ fn unescape(s: &str) -> String {
         .replace("&gt;", ">")
         .replace("&amp;", "&")
 }
-

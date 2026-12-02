@@ -22,7 +22,9 @@ fn browser_headers() -> HeaderMap {
     let mut h = HeaderMap::new();
     h.insert(
         "accept",
-        HeaderValue::from_static("text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,*/*;q=0.8"),
+        HeaderValue::from_static(
+            "text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,*/*;q=0.8",
+        ),
     );
     h.insert(
         "accept-language",
@@ -37,10 +39,7 @@ fn browser_headers() -> HeaderMap {
     h.insert("sec-fetch-site", HeaderValue::from_static("same-origin"));
     h.insert("sec-fetch-mode", HeaderValue::from_static("navigate"));
     h.insert("sec-fetch-dest", HeaderValue::from_static("document"));
-    h.insert(
-        "upgrade-insecure-requests",
-        HeaderValue::from_static("1"),
-    );
+    h.insert("upgrade-insecure-requests", HeaderValue::from_static("1"));
     h.insert(
         "User-Agent",
         HeaderValue::from_static(
@@ -49,7 +48,6 @@ fn browser_headers() -> HeaderMap {
     );
     h
 }
-
 
 fn bbs_path(path: &str) -> String {
     if path.starts_with('/') {
@@ -96,7 +94,10 @@ impl KxClient {
         !self.cookie.is_empty() && self.cookie.contains("bbs_sid=")
     }
 
-    fn with_cookie(&self, mut req: reqwest::blocking::RequestBuilder) -> reqwest::blocking::RequestBuilder {
+    fn with_cookie(
+        &self,
+        mut req: reqwest::blocking::RequestBuilder,
+    ) -> reqwest::blocking::RequestBuilder {
         if !self.cookie.is_empty() {
             if let Ok(v) = HeaderValue::from_str(&self.cookie) {
                 req = req.header(COOKIE, v);
@@ -261,10 +262,7 @@ impl KxClient {
             "year" | "y" | "年" => "3",
             _ => "0",
         };
-        Self::checked(self.api_post(
-            &format!("/user-points_sort_index-{}-{}.htm", t, page),
-            &[],
-        )?)
+        Self::checked(self.api_post(&format!("/user-points_sort_index-{}-{}.htm", t, page), &[])?)
     }
 
     /// 签到状态：{"code":"1","message":"未签到"} 或已签
@@ -282,7 +280,11 @@ impl KxClient {
     pub fn like_thread(&self, tid: &str, page: u32) -> Result<Value> {
         self.post_checked(
             "/thumbs_up-thumbs.htm",
-            &[("threadid", tid), ("type", "1"), ("page", &page.to_string())],
+            &[
+                ("threadid", tid),
+                ("type", "1"),
+                ("page", &page.to_string()),
+            ],
         )
     }
 
@@ -378,6 +380,10 @@ impl KxClient {
                 bail!("SSO 换取 bbs 会话失败：缺少 {}（token 可能已过期）", n);
             }
         }
-        Ok(kv.iter().map(|(k, v)| format!("{}={}", k, v)).collect::<Vec<_>>().join("; "))
+        Ok(kv
+            .iter()
+            .map(|(k, v)| format!("{}={}", k, v))
+            .collect::<Vec<_>>()
+            .join("; "))
     }
 }

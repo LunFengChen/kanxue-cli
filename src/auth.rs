@@ -202,7 +202,7 @@ pub fn unblock(entry: &str) -> Result<()> {
 /// 输入形态识别：
 /// - `bbs`   —— 整串 cookie（含 bbs_sid=...）或裸 bbs_sid，直接用；
 /// - `sso`   —— passport_token（整串 cookie 里含 passport_token=，或裸 token 值），
-///              走 index.htm?token= 换 bbs 会话；
+///   走 index.htm?token= 换 bbs 会话；
 /// - `none`  —— 无法识别。
 #[derive(Debug, PartialEq)]
 pub enum CookieKind {
@@ -255,7 +255,10 @@ pub fn classify_cookie(input: &str) -> CookieKind {
 pub fn normalize_cookie(input: &str) -> Option<String> {
     let mut s = input.trim().trim_matches('"').trim_matches('\'');
     // 容忍 "Cookie: bbs_sid=..." 前缀
-    if let Some(rest) = s.strip_prefix("Cookie:").or_else(|| s.strip_prefix("cookie:")) {
+    if let Some(rest) = s
+        .strip_prefix("Cookie:")
+        .or_else(|| s.strip_prefix("cookie:"))
+    {
         s = rest.trim();
     }
     if s.is_empty() {

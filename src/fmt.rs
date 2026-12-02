@@ -132,18 +132,18 @@ fn block(node: &ego_tree::NodeRef<scraper::Node>, out: &mut String) {
                 return;
             }
             match name {
-                "p" | "div" | "section" | "article" | "pre" | "ul" | "ol" | "li"
-                | "table" | "tr" | "h1" | "h2" | "h3" | "h4" | "h5" | "h6" | "hr" | "br" => {
+                "p" | "div" | "section" | "article" | "pre" | "ul" | "ol" | "li" | "table"
+                | "tr" | "h1" | "h2" | "h3" | "h4" | "h5" | "h6" | "hr" | "br" => {
                     // 容器/块级：递归子节点
                     for c in node.children() {
                         block(&c, out);
                     }
                     match name {
-                        "p" | "div" | "section" | "article" | "pre" | "ul" | "ol"
-                        | "table" | "h1" | "h2" | "h3" | "h4" | "h5" | "h6" => {
-                            if !out.ends_with("\n\n") {
-                                out.push_str("\n\n");
-                            }
+                        "p" | "div" | "section" | "article" | "pre" | "ul" | "ol" | "table"
+                        | "h1" | "h2" | "h3" | "h4" | "h5" | "h6"
+                            if !out.ends_with("\n\n") =>
+                        {
+                            out.push_str("\n\n");
                         }
                         _ => {}
                     }
@@ -156,7 +156,7 @@ fn block(node: &ego_tree::NodeRef<scraper::Node>, out: &mut String) {
                         if !out.is_empty() && !out.ends_with("\n") {
                             out.push(' ');
                         }
-                        out.push_str(&t);
+                        out.push_str(t);
                     }
                 }
             }
