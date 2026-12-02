@@ -1150,7 +1150,8 @@ fn auth_cmd(cmd: AuthCmd, json_out: bool) -> Result<()> {
 }
 
 fn atty_stdin() -> bool {
-    unsafe { libc::isatty(libc::STDIN_FILENO) == 1 }
+    use std::io::IsTerminal;
+    std::io::stdin().is_terminal()
 }
 
 fn urlenc(s: &str) -> String {
