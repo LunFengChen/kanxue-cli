@@ -5,13 +5,16 @@
 //! 数据来自 bbs.kanxue.com 的 HTML 页 + user-*.htm JSON 端点（XiunoBBS 4.0 定制）。
 
 mod auth;
+mod captcha;
 mod client;
 mod fmt;
 mod parse;
+mod yidun;
 
 use anyhow::{bail, Context, Result};
 use clap::{Args, CommandFactory, Parser, Subcommand};
 use client::KxClient;
+use rand::Rng;
 use serde_json::{json, Value};
 use std::io::{self, Read, Write};
 
@@ -132,6 +135,18 @@ enum Cmd {
         /// 只输出楼主正文（不含回帖）
         #[arg(long = "op-only")]
         op_only: bool,
+    },
+    /// 本地易盾滑块自检（默认易盾官网 demo，注意频率）
+    CaptchaTest {
+        /// 连续测试轮数
+        #[arg(long, default_value_t = 1)]
+        rounds: u32,
+        /// 易盾 captchaId
+        #[arg(long, default_value = "4ee324321f2e45c788dfd4773c3a1f76")]
+        captcha_id: String,
+        /// 页面 referer
+        #[arg(long, default_value = "https://dun.163.com/trial/jigsaw")]
+        referer: String,
     },
     /// 用户主页聚合信息
     User { uid: u64 },
@@ -394,6 +409,75 @@ fn main() -> Result<()> {
                 println!("{}", serde_json::to_string_pretty(&v)?);
             } else {
                 print_thread(&tp, &posts, op_only);
+            }
+        }
+        Cmd::CaptchaTest {
+            rounds,
+            captcha_id,
+            referer,
+        } => {
+            let mut details = Vec::new();
+            let mut ok = 0u32;
+            let mut tries_sum = 0u32;
+            let mut ms_sum = 0u128;
+            for i in 1..=rounds {
+                let t0 = std::time::Instant::now();
+                let res = yidun::solve(&captcha_id, &referer);
+                let ms = t0.elapsed().as_millis();
+                ms_sum += ms;
+                match res {
+                    Ok(sol) => {
+                        ok += 1;
+                        tries_sum += sol.tries as u32;
+                        details.push(json!({
+                            "round": i, "ok": true, "offset": sol.offset,
+                            "tries": sol.tries, "ms": ms, "zone": sol.zone_id,
+                        }));
+                        if !json_out {
+                            println!(
+                                "[{}/{}] ok  offset={} tries={} zone={} {}ms",
+                                i, rounds, sol.offset, sol.tries, sol.zone_id, ms
+                            );
+                        }
+                    }
+                    Err(e) => {
+                        details.push(json!({
+                            "round": i, "ok": false, "ms": ms, "error": e.to_string(),
+                        }));
+                        if !json_out {
+                            println!("[{}/{}] FAIL {}ms: {:#}", i, rounds, ms, e);
+                        }
+                    }
+                }
+                if i < rounds {
+                    let sleep = rand::thread_rng().gen_range(3000..6000);
+                    std::thread::sleep(std::time::Duration::from_millis(sleep));
+                }
+            }
+            let rate = ok as f64 / rounds.max(1) as f64 * 100.0;
+            if json_out {
+                println!(
+                    "{}",
+                    serde_json::to_string_pretty(&json!({
+                        "rounds": rounds, "ok": ok, "rate_pct": (rate * 10.0).round() / 10.0,
+                        "avg_tries": if ok > 0 { tries_sum as f64 / ok as f64 } else { 0.0 },
+                        "avg_ms": ms_sum as f64 / rounds.max(1) as f64,
+                        "details": details,
+                    }))?
+                );
+            } else {
+                println!(
+                    "success {}/{} ({:.1}%), avg tries {:.2}, avg {:.0}ms",
+                    ok,
+                    rounds,
+                    rate,
+                    if ok > 0 {
+                        tries_sum as f64 / ok as f64
+                    } else {
+                        0.0
+                    },
+                    ms_sum as f64 / rounds.max(1) as f64
+                );
             }
         }
         Cmd::User { uid } => {

@@ -11,7 +11,7 @@ path = "src/main.rs"
 [dependencies]
 anyhow = "1"
 clap = { version = "4", features = ["derive"] }
-reqwest = { version = "0.12", default-features = false, features = ["blocking", "json", "rustls-tls", "charset"] }
+reqwest = { version = "0.12", default-features = false, features = ["blocking", "json", "rustls-tls", "charset", "cookies", "gzip"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 regex = "1"
@@ -21,6 +21,14 @@ percent-encoding = "2"
 dirs = "6"
 clap_complete = { version = "4.6.12", features = ["unstable-dynamic"] }
 unicode-width = "0.2.3"
+image = { version = "0.25", default-features = false, features = ["jpeg", "png", "webp"] }
+crc32fast = "1"
+rand = "0.8"
+# 易盾 check 必须过 TLS/HTTP2 指纹：仅易盾链路使用 wreq 的 Chrome 仿真，
+# 看雪站内请求仍走 reqwest。
+wreq = { version = "6.0.0-rc.31", features = ["cookies", "gzip", "json", "query"] }
+wreq-util = "3.0.0-rc.14"
+tokio = { version = "1", features = ["rt", "net", "time"] }
 
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"

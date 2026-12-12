@@ -85,6 +85,19 @@ kanxue auth logout [name]    # 删除凭据
 
 凭据存 `~/.config/kanxue/accounts.json`（0600），多账号 + `active` 切换。
 
+## 正文安全验证（内置自动解锁，纯本地）
+
+看雪部分帖子页会对未解锁的账号会话返回网易易盾滑块验证页（`NECaptchaValidate` + `安全验证`）。`kanxue` 已内置完整易盾 type=2 协议，**不依赖 Python、外部脚本或任何打码平台**：
+
+1. 正文页命中验证页时，解析 `captchaId`、表单 action、`tid`；
+2. 本地跑易盾流程：`getconf` → ir-sdk `/v4/j/up` → `gdxidpyhxde` 指纹 → `get` → 缺口识别 → `check`；
+3. 易盾链路单独用 `wreq` 做 Chrome TLS/HTTP1/HTTP2 仿真（`c.dun.163.com` 会校验传输层指纹），UA 与 `gdxidpyhxde` 指纹保持易盾移动端采集到的那一套；看雪站内请求仍走 `reqwest`；
+4. 缺口识别为纯 Rust 模板匹配（Canny 风格边缘 + `TM_CCOEFF_NORMED`），拖动轨迹与 47 维行为特征按协议生成；拖动距离按看雪 `captchaId` 实测标定为 `gap_x - px0 - 2`（8/8 首检通过）；
+5. `validate` 按 `CN31_<slash_map(aes(validate::fp))>_v_i_1` 包装，带当前账号 cookie 提交回验证表单；
+6. 成功后自动重试原请求。一次解锁绑定账号会话，约 1 小时内读全站正文不再触发。
+
+网络只访问 `c.dun.163.com`、`ir-sdk.dun.163.com` 和验证码图片 CDN；cookie 始终复用 `KxClient` 的登录态，不落日志。匿名会话无法解锁（没有可绑定的账号 cookie）。
+
 ## Shell 补全
 
 支持 bash/zsh/fish。已安装时三者均已注册；新环境手动加：

@@ -107,7 +107,29 @@ impl KxClient {
     }
 
     /// GET HTML 页，返回正文文本。path 形如 "forum-4-2.htm?orderby=tid&digest=0"。
+    /// 正文页命中「安全验证」时调本地助手解锁后重试一次。
     pub fn page(&self, path: &str) -> Result<String> {
+        let html = self.page_once(path)?;
+        if crate::captcha::is_captcha(&html) {
+            let url = if path.starts_with("http") {
+                path.to_string()
+            } else {
+                format!("{}{}", BBS, bbs_path(path))
+            };
+            eprintln!("检测到看雪安全验证，本地解易盾滑块…");
+            crate::captcha::unlock(&self.http, &self.cookie, &url, &html)?;
+            let retry = self.page_once(path)?;
+            if crate::captcha::is_captcha(&retry) {
+                bail!(
+                    "看雪安全验证解锁后仍返回验证页；账号会话可能已失效，试试 `kanxue auth login` 更新 cookie"
+                );
+            }
+            return Ok(retry);
+        }
+        Ok(html)
+    }
+
+    fn page_once(&self, path: &str) -> Result<String> {
         let url = if path.starts_with("http") {
             path.to_string()
         } else {
