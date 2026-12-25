@@ -51,7 +51,7 @@ kanxue —— 看雪安全社区 CLI
 写操作（消耗雪币/积分，谨慎）：
   post <fid> <标题> [内容|-]       发新帖（内容省略则 stdin 读入）
   reply <tid> <内容|-> [--quote <pid>]  回帖
-  like <tid>                      给主题点赞（=赏雪币）
+  like <tid> [--golds N] [--comment S]  给主题点赞/赞赏（0=纯点赞）
   like-post <tid> <pid>           给回帖点赞
   favorite <tid>                  收藏/取消收藏（toggle）
   follow <uid>                    关注/取消关注（toggle）
@@ -226,8 +226,16 @@ enum Cmd {
         #[arg(long)]
         quote: Option<u64>,
     },
-    /// 给主题点赞（需登录，消耗雪币）
-    Like { tid: u64 },
+    /// 给主题点赞/赞赏（需登录；golds 0=纯点赞，1~10=赏雪币）
+    Like {
+        tid: u64,
+        /// 雪币数量 0-10（默认 0，纯点赞不花币）
+        #[arg(long, default_value_t = 0)]
+        golds: u32,
+        /// 赞赏留言（站点 UI 默认文案）
+        #[arg(long, default_value = "为你点赞！")]
+        comment: String,
+    },
     /// 给回帖点赞（需登录）
     LikePost { tid: u64, pid: u64 },
     /// 收藏/取消收藏主题（toggle）
@@ -990,9 +998,13 @@ fn main() -> Result<()> {
             let msg = c.reply(&tid.to_string(), &body, q.as_deref())?;
             println!("{}", serde_json::to_string_pretty(&msg)?);
         }
-        Cmd::Like { tid } => {
+        Cmd::Like {
+            tid,
+            golds,
+            comment,
+        } => {
             let c = write_client()?;
-            let msg = c.like_thread(&tid.to_string(), 1)?;
+            let msg = c.like_thread(&tid.to_string(), 1, golds, &comment)?;
             println!("{}", serde_json::to_string_pretty(&msg)?);
         }
         Cmd::LikePost { tid, pid } => {

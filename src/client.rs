@@ -188,15 +188,19 @@ impl KxClient {
         Ok(d)
     }
 
-    /// POST 表单到 JSON 端点。params 为 k=v 对；自动补 csrf_token（若有 bbs_token）。
+    /// POST 表单到 JSON 端点。params 为 k=v 对；未自带 csrf_token 时补 bbs_token。
+    /// thumbs_up 等接口要求的是页面 <meta name="csrf-token">，由调用方显式带进来。
     pub fn api_post(&self, path: &str, params: &[(&str, &str)]) -> Result<Value> {
         let url = format!("{}{}", BBS, bbs_path(path));
         let mut form: Vec<(String, String)> = params
             .iter()
             .map(|(k, v)| (k.to_string(), v.to_string()))
             .collect();
-        if let Some(tok) = auth::cookie_value(&self.cookie, "bbs_token") {
-            form.push(("csrf_token".into(), tok));
+        let has_csrf = form.iter().any(|(k, _)| k == "csrf_token");
+        if !has_csrf {
+            if let Some(tok) = auth::cookie_value(&self.cookie, "bbs_token") {
+                form.push(("csrf_token".into(), tok));
+            }
         }
         let d: Value = self
             .with_cookie(
@@ -316,30 +320,74 @@ impl KxClient {
         self.post_checked("/user-signin.htm", &[])
     }
 
-    /// 主题点赞/赏雪币：{threadid,type:1,page}
-    pub fn like_thread(&self, tid: &str, page: u32) -> Result<Value> {
-        self.post_checked(
+    /// 从页面 HTML 里取 `<meta name="csrf-token">`（thumbs_up 等插件校验这个，
+    /// 而不是 bbs_token cookie——直接用 bbs_token 会报 Token check error）。
+    pub fn meta_csrf(html: &str) -> Option<String> {
+        let re = regex::Regex::new(r#"<meta name="csrf-token" content="([0-9a-f]+)""#).ok()?;
+        re.captures(html).map(|c| c[1].to_string())
+    }
+
+    /// 取某主题页的新鲜 meta csrf token（GET 正文页，必要时先解易盾）。
+    pub fn thumb_csrf_token(&self, tid: &str) -> Result<String> {
+        let html = self.page(&format!("thread-{}.htm", tid))?;
+        Self::meta_csrf(&html).with_context(|| format!("thread-{} 页面未找到 csrf-token meta", tid))
+    }
+
+    /// thumbs_up 结果校验：code 0 成功（message 为送出的雪币数）；
+    /// code 1 = 已点赞过，也按成功处理返回 message，便于幂等/解锁判定。
+    fn checked_thumb(d: Value) -> Result<Value> {
+        let code = d
+            .get("code")
+            .map(|c| {
+                c.as_str()
+                    .map(|s| s.to_string())
+                    .or_else(|| c.as_i64().map(|i| i.to_string()))
+                    .unwrap_or_default()
+            })
+            .unwrap_or_default();
+        if code == "0" || code == "1" {
+            return Ok(d.get("message").cloned().unwrap_or(Value::Null));
+        }
+        Self::checked(d)
+    }
+
+    /// 主题点赞/赞赏：{threadid,type:1,page,golds,comments} + 页面 meta csrf。
+    /// golds 0~10（0 = 纯点赞）；comments 为赞赏留言，服务端的赞赏记录会带上。
+    pub fn like_thread(&self, tid: &str, page: u32, golds: u32, comments: &str) -> Result<Value> {
+        if golds > 10 {
+            bail!("golds 最多 10（站点限制）");
+        }
+        let csrf = self.thumb_csrf_token(tid)?;
+        let page_s = page.to_string();
+        let golds_s = golds.to_string();
+        Self::checked_thumb(self.api_post(
             "/thumbs_up-thumbs.htm",
             &[
                 ("threadid", tid),
                 ("type", "1"),
-                ("page", &page.to_string()),
+                ("page", &page_s),
+                ("golds", &golds_s),
+                ("comments", comments),
+                ("csrf_token", &csrf),
             ],
-        )
+        )?)
     }
 
-    /// 回帖点赞：{threadid,type:2,praised_uid,pid,page}
+    /// 回帖点赞：{threadid,type:2,praised_uid,pid,page} + 页面 meta csrf。
     pub fn like_post(&self, tid: &str, praised_uid: &str, pid: &str, page: u32) -> Result<Value> {
-        self.post_checked(
+        let csrf = self.thumb_csrf_token(tid)?;
+        let page_s = page.to_string();
+        Self::checked_thumb(self.api_post(
             "/thumbs_up-thumbs.htm",
             &[
                 ("threadid", tid),
                 ("praised_uid", praised_uid),
                 ("pid", pid),
                 ("type", "2"),
-                ("page", &page.to_string()),
+                ("page", &page_s),
+                ("csrf_token", &csrf),
             ],
-        )
+        )?)
     }
 
     /// 收藏开关（toggle）：POST thread-favorite-{tid}.htm 空表单

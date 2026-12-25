@@ -51,7 +51,7 @@ Windows：到 [Releases](https://github.com/LunFengChen/kanxue-cli/releases) 下
 |---|---|
 | `kanxue post <fid> <标题> [内容\|-]` | 发新帖（`-` 或省略=stdin） |
 | `kanxue reply <tid> <内容\|-> [--quote <pid>]` | 回帖 |
-| `kanxue like <tid>` | 主题点赞（=赏雪币） |
+| `kanxue like <tid> [--golds N] [--comment S]` | 主题点赞/赞赏（golds 0-10，0=纯点赞不花币；已赞过幂等返回） |
 | `kanxue like-post <tid> <pid>` | 回帖点赞 |
 | `kanxue favorite <tid>` | 收藏开关（toggle） |
 | `kanxue follow <uid>` | 关注开关（toggle） |
@@ -117,8 +117,11 @@ cargo build --release
 
 ## 实现要点（逆向结论）
 
-- 平台 XiunoBBS 4.0 定制；JSON 端点统一 `{code:"0",message:...}`，POST 需 `X-Requested-With: XMLHttpRequest` + `csrf_token`（取自 `bbs_token` cookie）。
+- 平台 XiunoBBS 4.0 定制；JSON 端点统一 `{code:"0",message:...}`，POST 需 `X-Requested-With: XMLHttpRequest` + `csrf_token`；两类 csrf：多数接口用 `bbs_token` cookie，`thumbs_up`（点赞/赞赏）校验页面 `<meta name="csrf-token">`。
 - 帖子正文优先取 `textarea.js-message-markdown`（markdown 原文）；回帖为 `div.message_rich_type` HTML → 本地转 md。
+- 「回复或点赞可见」是服务端截断：Markdown 帖隐藏 textarea 里仍是全文（可直接读）；富文本帖只下发截断 HTML，`locked=true`，需 `kanxue reply` 或 `kanxue like` 后再读全文。
+- 回帖走快速回帖表单 `POST post-create-{tid}-1.htm`（`doctype=1&return_html=1&quotepid=0&message=`）；点赞 `POST thumbs_up-thumbs.htm`（`threadid,type,page,golds,comments`+meta csrf），`code=1`=已赞过。
+- `<mark class="encrypted">` 是看雪 URL 混淆（`/plugin/link/kx_url_decrypt.js`：3 位盐 + 替换表还原 base64 + `xn.urldecode`），本地离线解码。
 - 匿名可读：首页/版块/主题/用户/排行/动态/www 文章 feed；搜索、新主题 feed、写操作需登录。
 - www 门户 feed：`GET www.kanxue.com/index-thread_list-{cat}-{page}.htm` → `{code,message:{list,totalnum,page,maxpage}}`；cat：0资讯 1逆向 2移动 3漏洞 4开发 5IoT 6WEB 7CTF 9业务安全 13AI。条目 `is_bbs_digest>=1`→bbs thread 链接、`is_external_link==1`→外链、否则 `article-detail-{articleid}.htm`。
 - `my.htm` 对 SSO 会话会 302，登录自检改用首页 `var islogin`。
@@ -129,6 +132,6 @@ cargo build --release
 
 ## 已知限制
 
-- `post`/`reply` 的表单字段按 XiunoBBS 惯例（`subject`/`message`）实现，未经真实发帖验证；如站点改字段需调整。
+- `post` 的表单字段按 XiunoBBS 惯例（`subject`/`message`）实现，未经真实发帖验证（`reply` 已按页面快速回帖表单实测通过）；如站点改字段需调整。
 - `collection` 仅能查登录用户自己的收藏（接口按 uid 返回，实测他人 uid 也返回数据但权限以站点为准）。
 - 私信（`www.kanxue.com/pm-send.htm`）未实现——跨域 + 表单结构未逆向。
