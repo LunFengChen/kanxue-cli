@@ -84,11 +84,11 @@ fn post_unlock(http: &Http, cookie: &str, url: &str, tid: &str, wrapped: &str) -
     Ok(body)
 }
 
-/// 用当前账号会话解开正文验证，成功后整站正文约 1 小时可读。
-pub fn unlock(http: &Http, cookie: &str, page_url: &str, html: &str) -> Result<()> {
-    if cookie.trim().is_empty() {
-        bail!("需要登录态才能解锁看雪安全验证（当前是匿名会话）");
-    }
+/// 解开正文验证并返回解锁后的正文页。
+///
+/// 匿名会话也能解（易盾本地滑块 + 表单提交），但每个受保护帖子都要解一次；
+/// 登录账号会话通过后整站正文约 1 小时免重复验证。
+pub fn unlock(http: &Http, cookie: &str, page_url: &str, html: &str) -> Result<String> {
     let tid_hint = extract_tid(page_url).unwrap_or_default();
     let gate = parse_gate(html, &tid_hint);
     let post_url = resolve_url(page_url, &gate.action);
@@ -99,10 +99,14 @@ pub fn unlock(http: &Http, cookie: &str, page_url: &str, html: &str) -> Result<(
             .with_context(|| format!("第 {} 次易盾滑块识别失败", attempt))?;
         let wrapped = yidun::crypto::wrap_validate(&sol.validate, &sol.fp, &sol.zone_id);
         let body = post_unlock(http, cookie, &post_url, &gate.tid, &wrapped)?;
+        if body.contains("主题不存在") || body.contains("帖子不存在") || body.contains("数据有问题")
+        {
+            bail!("主题不存在");
+        }
         let failed = body.contains("滑动验证失败") || is_captcha(&body);
         let looks_like_thread = body.contains("postlist") || body.contains("id=\"message\"");
         if !failed && looks_like_thread && body.len() > 2000 {
-            return Ok(());
+            return Ok(body);
         }
         last = format!(
             "第 {} 次提交被拒（{} 字节，status 见上）",

@@ -26,6 +26,7 @@ kanxue —— 看雪安全社区 CLI
 全局选项：
   -j, --json       输出原始 JSON
   -a, --account    指定账号（默认激活账号；读操作未登录也可匿名）
+  --anon           强制匿名游客（忽略 -a 与激活账号，只读操作）
 
 浏览（匿名可用）：
   forums                          版块目录（树形）
@@ -83,6 +84,9 @@ struct Cli {
     json: bool,
     #[arg(short = 'a', long = "account", global = true)]
     account: Option<String>,
+    /// 强制匿名游客：忽略 -a 与激活账号（只读操作）
+    #[arg(long = "anon", global = true)]
+    anon: bool,
     #[command(subcommand)]
     cmd: Option<Cmd>,
 }
@@ -273,10 +277,20 @@ fn main() -> Result<()> {
     }
     let json_out = cli.json;
     let account = cli.account.as_deref();
+    let anon = cli.anon;
 
     // 读操作：账号不存在时回落匿名；写操作：严格要求登录
-    let read_client = || -> Result<KxClient> { KxClient::for_account(account) };
+    let read_client = || -> Result<KxClient> {
+        if anon {
+            KxClient::anon()
+        } else {
+            KxClient::for_account(account)
+        }
+    };
     let write_client = || -> Result<KxClient> {
+        if anon {
+            bail!("--anon 与写操作冲突：写操作需要登录");
+        }
         let c = KxClient::for_account(account)?;
         if !c.has_cookie() {
             bail!("该操作需要登录：`kanxue auth login` 粘贴 cookie");
@@ -1576,7 +1590,12 @@ fn print_thread(tp: &parse::ThreadPage, posts: &[parse::Post], op_only: bool) {
     }
     println!("────────────────────────────────────────");
     if tp.locked {
-        println!("[正文被「回复或点赞可见」锁定——登录并回复/点赞后可查看]");
+        if !tp.content.is_empty() {
+            println!("{}", tp.content);
+        }
+        println!(
+            "[正文被「回复或点赞可见」锁定——还剩部分内容服务端未下发，登录并回复/点赞后可查看]"
+        );
     } else {
         println!("{}", tp.content);
     }

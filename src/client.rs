@@ -57,6 +57,32 @@ fn bbs_path(path: &str) -> String {
     }
 }
 
+/// 代理：KANXUE_PROXY 优先，其次标准 HTTPS_PROXY / ALL_PROXY。
+/// 池地址形如 `http://user:pass@host:port`（HTTP CONNECT）。
+pub(crate) fn proxy_from_env() -> Option<String> {
+    [
+        "KANXUE_PROXY",
+        "HTTPS_PROXY",
+        "https_proxy",
+        "ALL_PROXY",
+        "all_proxy",
+    ]
+    .iter()
+    .find_map(|k| std::env::var(k).ok())
+    .map(|v| v.trim().to_string())
+    .filter(|v| !v.is_empty())
+}
+
+fn http_builder() -> Result<reqwest::blocking::ClientBuilder> {
+    let mut builder = Http::builder()
+        .default_headers(browser_headers())
+        .connect_timeout(std::time::Duration::from_secs(10));
+    if let Some(url) = proxy_from_env() {
+        builder = builder.proxy(reqwest::Proxy::all(&url)?);
+    }
+    Ok(builder)
+}
+
 pub struct KxClient {
     http: Http,
     /// bbs.kanxue.com Cookie 头值；空 = 匿名
@@ -67,8 +93,7 @@ impl KxClient {
     /// cookie 可为空（匿名）。
     pub fn new(cookie: &str) -> Result<Self> {
         Ok(Self {
-            http: Http::builder()
-                .default_headers(browser_headers())
+            http: http_builder()?
                 .redirect(reqwest::redirect::Policy::limited(10))
                 .build()?,
             cookie: cookie.to_string(),
@@ -107,7 +132,7 @@ impl KxClient {
     }
 
     /// GET HTML 页，返回正文文本。path 形如 "forum-4-2.htm?orderby=tid&digest=0"。
-    /// 正文页命中「安全验证」时调本地助手解锁后重试一次。
+    /// 正文页命中「安全验证」时本地解易盾滑块并提交，返回解锁后的正文。
     pub fn page(&self, path: &str) -> Result<String> {
         let html = self.page_once(path)?;
         if crate::captcha::is_captcha(&html) {
@@ -117,14 +142,7 @@ impl KxClient {
                 format!("{}{}", BBS, bbs_path(path))
             };
             eprintln!("检测到看雪安全验证，本地解易盾滑块…");
-            crate::captcha::unlock(&self.http, &self.cookie, &url, &html)?;
-            let retry = self.page_once(path)?;
-            if crate::captcha::is_captcha(&retry) {
-                bail!(
-                    "看雪安全验证解锁后仍返回验证页；账号会话可能已失效，试试 `kanxue auth login` 更新 cookie"
-                );
-            }
-            return Ok(retry);
+            return crate::captcha::unlock(&self.http, &self.cookie, &url, &html);
         }
         Ok(html)
     }
@@ -334,13 +352,20 @@ impl KxClient {
         self.post_checked("/user-follow.htm", &[("followed_uid", uid)])
     }
 
-    /// 回帖：POST thread-{tid}.htm {message[,quotepid]}
+    /// 回帖：走页面快速回帖表单 POST post-create-{tid}-1.htm。
+    /// 字段 doctype=1（富文本）、return_html=1、quotepid（0=不引用）、message；
+    /// 服务端返回 {code, message}，成功时 message 是新增回帖行的 HTML。
     pub fn reply(&self, tid: &str, message: &str, quotepid: Option<&str>) -> Result<Value> {
-        let mut p: Vec<(&str, &str)> = vec![("message", message)];
-        if let Some(q) = quotepid {
-            p.push(("quotepid", q));
-        }
-        self.post_checked(&format!("/thread-{}.htm", tid), &p)
+        let q = quotepid.filter(|s| !s.is_empty()).unwrap_or("0");
+        self.post_checked(
+            &format!("/post-create-{}-1.htm", tid),
+            &[
+                ("doctype", "1"),
+                ("return_html", "1"),
+                ("quotepid", q),
+                ("message", message),
+            ],
+        )
     }
 
     /// 登录态自检：GET 首页看 `var islogin = 'N'`（N>0 即登录，值即 uid）。
@@ -369,8 +394,7 @@ impl KxClient {
     /// 返回可直接当 Cookie 头的整串。token 免 cookie、一次性。
     pub fn sso_login(passport_token: &str) -> Result<String> {
         // token 消费返回 302→index.htm，Set-Cookie 在 302 上——禁止跟随重定向
-        let http = Http::builder()
-            .default_headers(browser_headers())
+        let http = http_builder()?
             .redirect(reqwest::redirect::Policy::none())
             .build()?;
         let url = format!("{}/index.htm?token={}", BBS, passport_token);

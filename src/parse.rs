@@ -505,8 +505,10 @@ pub fn parse_thread(html_src: &str, tid: u64) -> ThreadPage {
         });
     }
 
-    // 锁标记只在「没拿到正文」时成立；textarea 常带全量 markdown，锁只是前端遮罩
-    let locked = content.is_empty() && crate::fmt::is_locked(html_src);
+    // 锁标记：textarea 拿到全量 markdown 时不算锁定（页面上的锁只是前端遮罩）；
+    // 富文本正文被服务端截断时，content 会带「回复或点赞可查看完整内容」占位。
+    let locked =
+        crate::fmt::is_locked(&content) || (content.is_empty() && crate::fmt::is_locked(html_src));
     ThreadPage {
         tid,
         title,

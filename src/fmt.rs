@@ -9,11 +9,167 @@ fn inline_text(node: &ego_tree::NodeRef<scraper::Node>) -> String {
     s
 }
 
+/// 看雪 `<mark class="encrypted">` 链接的替换表（顺序与站点 kx_url_decrypt.js 一致）。
+const KX_URL_PAIRS: &[(&str, &str)] = &[
+    ("K9", "a"),
+    ("L8", "b"),
+    ("M7", "c"),
+    ("N6", "d"),
+    ("P5", "e"),
+    ("Q4", "f"),
+    ("R3", "g"),
+    ("S2", "h"),
+    ("T1", "i"),
+    ("U0", "j"),
+    ("V1", "k"),
+    ("W2", "l"),
+    ("X3", "m"),
+    ("Y4", "n"),
+    ("Z5", "o"),
+    ("A6", "p"),
+    ("B7", "q"),
+    ("C8", "r"),
+    ("D9", "s"),
+    ("E0", "t"),
+    ("F1", "u"),
+    ("G2", "v"),
+    ("H3", "w"),
+    ("I4", "x"),
+    ("J5", "y"),
+    ("K6", "z"),
+    ("l9", "A"),
+    ("m8", "B"),
+    ("n7", "C"),
+    ("o6", "D"),
+    ("p5", "E"),
+    ("q4", "F"),
+    ("r3", "G"),
+    ("s2", "H"),
+    ("t1", "I"),
+    ("u0", "J"),
+    ("v1", "K"),
+    ("w2", "L"),
+    ("x3", "M"),
+    ("y4", "N"),
+    ("z5", "O"),
+    ("a6", "P"),
+    ("b7", "Q"),
+    ("c8", "R"),
+    ("d9", "S"),
+    ("e0", "T"),
+    ("f1", "U"),
+    ("g2", "V"),
+    ("h3", "W"),
+    ("i4", "X"),
+    ("j5", "Y"),
+    ("k6", "Z"),
+    ("@1", "0"),
+    ("#2", "1"),
+    ("$3", "2"),
+    ("%4", "3"),
+    ("^5", "4"),
+    ("&6", "5"),
+    ("*7", "6"),
+    ("(8", "7"),
+    (")9", "8"),
+    ("!0", "9"),
+    ("-_", "+"),
+    ("|~", "/"),
+    ("`.", "="),
+];
+
+/// 标准 base64 解码（只接受 A-Za-z0-9+/=，长度须为 4 的倍数）。
+fn b64_decode(s: &str) -> Option<Vec<u8>> {
+    fn val(c: u8) -> Option<u8> {
+        match c {
+            b'A'..=b'Z' => Some(c - b'A'),
+            b'a'..=b'z' => Some(c - b'a' + 26),
+            b'0'..=b'9' => Some(c - b'0' + 52),
+            b'+' => Some(62),
+            b'/' => Some(63),
+            _ => None,
+        }
+    }
+    let bytes = s.as_bytes();
+    if !bytes.len().is_multiple_of(4) {
+        return None;
+    }
+    let mut out = Vec::with_capacity(bytes.len() / 4 * 3);
+    for chunk in bytes.chunks(4) {
+        let mut n = 0u32;
+        let mut pad = 0usize;
+        for &c in chunk {
+            if c == b'=' {
+                pad += 1;
+                n <<= 6;
+                continue;
+            }
+            if pad > 0 {
+                return None;
+            }
+            n = (n << 6) | u32::from(val(c)?);
+        }
+        out.push((n >> 16) as u8);
+        if pad < 2 {
+            out.push((n >> 8) as u8);
+        }
+        if pad < 1 {
+            out.push(n as u8);
+        }
+    }
+    Some(out)
+}
+
+/// 解码 `<mark class="encrypted">` 里的看雪链接：
+/// 前 3 字符是盐 → 替换表 → 补 `=` 的 base64 → `_` 转 `%` 后 percent-decode。
+/// 对应站点 `/plugin/link/kx_url_decrypt.js` + `xn.urldecode`。失败返回 None。
+fn decode_kx_url(raw: &str) -> Option<String> {
+    let raw = raw.trim();
+    if raw.is_empty() || raw.contains("http://") || raw.contains("https://") || raw.contains("www.")
+    {
+        return None;
+    }
+    let mut base64 = raw.get(3..)?.to_string();
+    for (pat, repl) in KX_URL_PAIRS {
+        if base64.contains(pat) {
+            base64 = base64.replace(pat, repl);
+        }
+    }
+    while base64.len() % 4 != 0 {
+        base64.push('=');
+    }
+    let clean: String = base64
+        .chars()
+        .filter(|c| c.is_ascii_alphanumeric() || matches!(c, '+' | '/' | '='))
+        .collect();
+    let bytes = b64_decode(&clean)?;
+    let decoded = String::from_utf8(bytes).ok()?;
+    let pct = decoded.replace('_', "%");
+    Some(
+        percent_encoding::percent_decode_str(&pct)
+            .decode_utf8_lossy()
+            .into_owned(),
+    )
+}
+
 fn collect(node: &ego_tree::NodeRef<scraper::Node>, out: &mut String) {
     match node.value() {
         Node::Text(t) => out.push_str(t),
         Node::Element(el) => {
             let name = el.name();
+            if name == "mark"
+                && el
+                    .attr("class")
+                    .map(|c| c.split_whitespace().any(|k| k == "encrypted"))
+                    .unwrap_or(false)
+            {
+                let raw = inline_text_children(node);
+                match decode_kx_url(&raw) {
+                    Some(url) => out.push_str(&url),
+                    None => out.push_str(&raw),
+                }
+                return;
+            }
             if name == "img" {
                 let src = el.attr("src").unwrap_or("");
                 if let Some(n) = src.rsplit('/').next().and_then(|f| f.strip_suffix(".gif")) {
@@ -267,4 +423,28 @@ pub fn table(headers: &[&str], aligns: &[Align], rows: &[Vec<String>]) -> String
         lines.push(render(r));
     }
     lines.join("\n")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn decodes_kanxue_encrypted_links() {
+        assert_eq!(
+            decode_kx_url(
+                "dbdK9s2c8@1M7s2y4Q4x3@1q4Q4x3V1k6Q4x3V1k6&6N6i4g2C8K9g2)9J5k6h3y4G2L8$3I4Q4x3V1k6H3L8%4y4@1M7#2)9J5c8Y4y4Z5j5h3c8G2N6$3c8W2N6r3g2U0N6q4)9J5c8Y4y4Z5j5h3c8G2N6$3c8W2N6r3g2U0N6q4)9J5c8R3`."
+            )
+            .as_deref(),
+            Some("https://yuuki.cool/posts/shadowdetect/shadowdetect/")
+        );
+        assert_eq!(
+            decode_kx_url(
+                "3b0K9s2c8@1M7s2y4Q4x3@1q4Q4x3V1k6Q4x3V1k6&6N6i4g2C8K9g2)9J5k6h3y4G2L8$3I4Q4x3V1k6H3L8%4y4@1M7#2)9J5c8X3c8T1K9h3c8W2N6r3g2U0N6q4)9J5c8X3c8T1K9g2)9#2k6X3c8W2N6r3g2U0N6q4)9J5c8R3`."
+            )
+            .as_deref(),
+            Some("https://yuuki.cool/posts/dbidetect/dbi_detect/")
+        );
+        assert_eq!(decode_kx_url("already https://example.com"), None);
+    }
 }

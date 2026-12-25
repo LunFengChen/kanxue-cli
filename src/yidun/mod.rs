@@ -92,15 +92,18 @@ fn yidun_headers() -> HeaderMap {
 fn client() -> Result<(Client, Arc<wreq::cookie::Jar>)> {
     let jar = Arc::new(wreq::cookie::Jar::default());
     let emu = wreq_util::Emulation::Chrome147.into_emulation();
-    let http = Client::builder()
+    let mut builder = Client::builder()
         .tls_options(emu.tls_options)
         .http1_options(emu.http1_options)
         .http2_options(emu.http2_options)
         .default_headers(yidun_headers())
         .cookie_provider(jar.clone())
-        .timeout(Duration::from_secs(30))
-        .build()
-        .context("build yidun http client")?;
+        .connect_timeout(Duration::from_secs(10))
+        .timeout(Duration::from_secs(30));
+    if let Some(url) = crate::client::proxy_from_env() {
+        builder = builder.proxy(wreq::Proxy::all(url.as_str())?);
+    }
+    let http = builder.build().context("build yidun http client")?;
     Ok((http, jar))
 }
 
